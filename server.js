@@ -74,7 +74,9 @@ async function apiRequest(url, options = {}) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok || data.ok === false) {
-    throw new Error(data.error || data.message || "Request failed.");
+    throw new Error(
+      data.error || data.message || "Request failed."
+    );
   }
 
   return data;
@@ -85,6 +87,7 @@ async function apiRequest(url, options = {}) {
 if (loginButton) {
   loginButton.addEventListener("click", () => {
     const next = window.location.pathname;
+
     window.location.href =
       `/auth/discord?next=${encodeURIComponent(next)}`;
   });
@@ -114,19 +117,30 @@ async function refreshLoginStatus() {
           `Logged in as ${data.user.username}`;
       }
 
-      if (loginButton) loginButton.style.display = "none";
-      if (logoutButton) logoutButton.style.display = "inline-block";
+      if (loginButton) {
+        loginButton.style.display = "none";
+      }
+
+      if (logoutButton) {
+        logoutButton.style.display = "inline-block";
+      }
     } else {
       if (loginStatus) {
         loginStatus.textContent = "Not logged in";
       }
 
-      if (loginButton) loginButton.style.display = "inline-block";
-      if (logoutButton) logoutButton.style.display = "none";
+      if (loginButton) {
+        loginButton.style.display = "inline-block";
+      }
+
+      if (logoutButton) {
+        logoutButton.style.display = "none";
+      }
     }
   } catch {
     if (loginStatus) {
-      loginStatus.textContent = "Unable to check login status";
+      loginStatus.textContent =
+        "Unable to check login status";
     }
   }
 }
@@ -143,7 +157,8 @@ if (form) {
     }
 
     if (statusText) {
-      statusText.textContent = "Submitting your application...";
+      statusText.textContent =
+        "Submitting your application...";
     }
 
     try {
@@ -156,7 +171,8 @@ if (form) {
 
       if (statusText) {
         statusText.textContent =
-          data.message || "Application submitted successfully!";
+          data.message ||
+          "Application submitted successfully!";
       }
 
       form.reset();
@@ -178,16 +194,31 @@ if (form) {
 const rankSelect = document.getElementById("rank");
 const rankPerks = document.getElementById("rank-perks");
 
-const discountInput = document.getElementById("discount-code");
-const applyDiscountButton = document.getElementById("apply-discount");
-const discountStatus = document.getElementById("discount-status");
+const discountInput =
+  document.getElementById("discount-code");
 
-const originalPriceElement = document.getElementById("original-price");
-const discountAmountElement = document.getElementById("discount-amount");
-const finalPriceElement = document.getElementById("final-price");
+const applyDiscountButton =
+  document.getElementById("apply-discount");
 
-const paymentForm = document.getElementById("payment-form");
-const paymentStatus = document.getElementById("payment-status");
+const discountStatus =
+  document.getElementById("discount-status");
+
+const originalPriceElement =
+  document.getElementById("original-price");
+
+const discountAmountElement =
+  document.getElementById("discount-amount");
+
+const finalPriceElement =
+  document.getElementById("final-price");
+
+const paymentForm =
+  document.getElementById("payment-form");
+
+/* IMPORTANT: Matches store.html */
+
+const paymentStatus =
+  document.getElementById("store-status");
 
 /* RANK DISPLAY */
 
@@ -232,171 +263,219 @@ function updateRankDisplay() {
 }
 
 function updatePriceDisplay(original, discountPercent) {
-  const discount = original * (discountPercent / 100);
+  const discount =
+    original * (discountPercent / 100);
+
   const finalPrice = original - discount;
 
   if (originalPriceElement) {
-    originalPriceElement.textContent = formatPHP(original);
+    originalPriceElement.textContent =
+      formatPHP(original);
   }
 
   if (discountAmountElement) {
-    discountAmountElement.textContent = `-${formatPHP(discount)}`;
+    discountAmountElement.textContent =
+      `-${formatPHP(discount)}`;
   }
 
   if (finalPriceElement) {
-    finalPriceElement.textContent = formatPHP(finalPrice);
+    finalPriceElement.textContent =
+      formatPHP(finalPrice);
   }
 }
 
 if (rankSelect) {
-  rankSelect.addEventListener("change", updateRankDisplay);
+  rankSelect.addEventListener(
+    "change",
+    updateRankDisplay
+  );
 }
 
 /* DISCOUNT CODE */
 
 if (applyDiscountButton) {
-  applyDiscountButton.addEventListener("click", async () => {
-    const code = discountInput?.value.trim();
-    const rank = getSelectedRank();
+  applyDiscountButton.addEventListener(
+    "click",
+    async () => {
+      const code = discountInput?.value.trim();
+      const rank = getSelectedRank();
 
-    if (!rank || !RANK_PRICES[rank]) {
-      if (discountStatus) {
-        discountStatus.textContent = "Please select a rank first.";
+      if (!rank || !RANK_PRICES[rank]) {
+        if (discountStatus) {
+          discountStatus.textContent =
+            "Please select a rank first.";
+        }
+        return;
       }
-      return;
+
+      if (!code) {
+        if (discountStatus) {
+          discountStatus.textContent =
+            "Enter a discount code.";
+        }
+        return;
+      }
+
+      applyDiscountButton.disabled = true;
+      applyDiscountButton.textContent = "Checking...";
+
+      try {
+        const data = await apiRequest(
+          "/api/discount/validate",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              code,
+              rank
+            })
+          }
+        );
+
+        appliedDiscount = {
+          code: data.code,
+          discountPercent: Number(
+            data.discountPercent
+          )
+        };
+
+        updatePriceDisplay(
+          Number(data.originalAmount),
+          Number(data.discountPercent)
+        );
+
+        if (discountStatus) {
+          discountStatus.textContent =
+            `${data.discountPercent}% discount applied successfully!`;
+        }
+      } catch (error) {
+        appliedDiscount = null;
+
+        updatePriceDisplay(
+          RANK_PRICES[rank],
+          0
+        );
+
+        if (discountStatus) {
+          discountStatus.textContent =
+            error.message;
+        }
+      } finally {
+        applyDiscountButton.disabled = false;
+        applyDiscountButton.textContent = "Apply";
+      }
     }
-
-    if (!code) {
-      if (discountStatus) {
-        discountStatus.textContent = "Enter a discount code.";
-      }
-      return;
-    }
-
-    applyDiscountButton.disabled = true;
-    applyDiscountButton.textContent = "Checking...";
-
-    try {
-      const data = await apiRequest("/api/discount/validate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          code,
-          rank
-        })
-      });
-
-      appliedDiscount = {
-        code: data.code,
-        discountPercent: Number(data.discountPercent)
-      };
-
-      updatePriceDisplay(
-        Number(data.originalAmount),
-        Number(data.discountPercent)
-      );
-
-      if (discountStatus) {
-        discountStatus.textContent =
-          `${data.discountPercent}% discount applied successfully!`;
-      }
-    } catch (error) {
-      appliedDiscount = null;
-      updatePriceDisplay(RANK_PRICES[rank], 0);
-
-      if (discountStatus) {
-        discountStatus.textContent = error.message;
-      }
-    } finally {
-      applyDiscountButton.disabled = false;
-      applyDiscountButton.textContent = "Apply";
-    }
-  });
+  );
 }
 
 /* PAYMENT SUBMISSION */
 
 if (paymentForm) {
-  paymentForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  paymentForm.addEventListener(
+    "submit",
+    async (event) => {
+      event.preventDefault();
 
-    const rank = getSelectedRank();
+      const rank = getSelectedRank();
 
-    if (!rank || !RANK_PRICES[rank]) {
-      if (paymentStatus) {
-        paymentStatus.textContent = "Please select a rank.";
-      }
-      return;
-    }
-
-    const submitButton = paymentForm.querySelector(
-      'button[type="submit"]'
-    );
-
-    if (submitButton) {
-      submitButton.disabled = true;
-      submitButton.textContent = "Submitting...";
-    }
-
-    if (paymentStatus) {
-      paymentStatus.textContent = "Submitting payment...";
-    }
-
-    try {
-      const formData = new FormData(paymentForm);
-
-      formData.set("rank", rank);
-
-      if (appliedDiscount?.code) {
-        formData.set("discount_code", appliedDiscount.code);
-      } else {
-        formData.delete("discount_code");
+      if (!rank || !RANK_PRICES[rank]) {
+        if (paymentStatus) {
+          paymentStatus.textContent =
+            "Please select a rank.";
+        }
+        return;
       }
 
-      const data = await apiRequest("/api/payments", {
-        method: "POST",
-        body: formData
-      });
+      const submitButton =
+        paymentForm.querySelector(
+          'button[type="submit"]'
+        );
+
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = "Submitting...";
+      }
 
       if (paymentStatus) {
         paymentStatus.textContent =
-          data.message ||
-          "Payment submitted! Please wait for staff verification.";
+          "Submitting payment...";
       }
 
-      paymentForm.reset();
-      appliedDiscount = null;
-      updateRankDisplay();
-    } catch (error) {
-      if (paymentStatus) {
-        paymentStatus.textContent = error.message;
-      }
-    } finally {
-      if (submitButton) {
-        submitButton.disabled = false;
-        submitButton.textContent = "Submit Payment";
+      try {
+        const formData =
+          new FormData(paymentForm);
+
+        formData.set("rank", rank);
+
+        if (appliedDiscount?.code) {
+          formData.set(
+            "discount_code",
+            appliedDiscount.code
+          );
+        } else {
+          formData.delete("discount_code");
+        }
+
+        const data = await apiRequest(
+          "/api/payments",
+          {
+            method: "POST",
+            body: formData
+          }
+        );
+
+        if (paymentStatus) {
+          paymentStatus.textContent =
+            data.message ||
+            "Payment submitted! Please wait for staff verification.";
+        }
+
+        paymentForm.reset();
+        appliedDiscount = null;
+        updateRankDisplay();
+
+      } catch (error) {
+        if (paymentStatus) {
+          paymentStatus.textContent =
+            error.message;
+        }
+      } finally {
+        if (submitButton) {
+          submitButton.disabled = false;
+          submitButton.textContent =
+            "Submit Payment";
+        }
       }
     }
-  });
+  );
 }
 
 /* TOP CUSTOMERS */
 
 async function loadLeaderboard() {
-  const container = document.getElementById("leaderboard");
+  const container =
+    document.getElementById("leaderboard");
+
   if (!container) return;
 
-  container.textContent = "Loading Top Customers...";
+  container.textContent =
+    "Loading Top Customers...";
 
   try {
-    const data = await apiRequest("/api/leaderboard");
+    const data = await apiRequest(
+      "/api/leaderboard"
+    );
 
     container.innerHTML = "";
 
-    if (!data.customers || data.customers.length === 0) {
-      container.textContent = "No customers yet.";
+    if (
+      !data.customers ||
+      data.customers.length === 0
+    ) {
+      container.textContent =
+        "No customers yet.";
       return;
     }
 
@@ -406,19 +485,23 @@ async function loadLeaderboard() {
 
       const position = document.createElement("span");
       position.className = "leaderboard-position";
-      position.textContent = `#${customer.position}`;
+      position.textContent =
+        `#${customer.position}`;
 
       const avatar = document.createElement("img");
       avatar.className = "customer-avatar";
       avatar.alt = "";
-      avatar.src = customer.avatar || "/default-avatar.png";
+      avatar.src =
+        customer.avatar || "/default-avatar.png";
 
       const username = document.createElement("span");
       username.className = "customer-name";
-      username.textContent = customer.username || "Player";
+      username.textContent =
+        customer.username || "Player";
 
       const amount = document.createElement("span");
       amount.className = "customer-amount";
+
       amount.textContent = formatPHP(
         customer.totalSpent ??
         customer.total_spent ??
@@ -427,11 +510,20 @@ async function loadLeaderboard() {
         0
       );
 
-      item.append(position, avatar, username, amount);
+      item.append(
+        position,
+        avatar,
+        username,
+        amount
+      );
+
       container.appendChild(item);
     });
+
   } catch (error) {
-    container.textContent = "Unable to load Top Customers.";
+    container.textContent =
+      "Unable to load Top Customers.";
+
     console.error(error);
   }
 }
@@ -439,18 +531,27 @@ async function loadLeaderboard() {
 /* RECENT PAYMENTS */
 
 async function loadRecentPayments() {
-  const container = document.getElementById("recent-payments");
+  const container =
+    document.getElementById("recent-payments");
+
   if (!container) return;
 
-  container.textContent = "Loading Recent Payments...";
+  container.textContent =
+    "Loading Recent Payments...";
 
   try {
-    const data = await apiRequest("/api/recent-payments");
+    const data = await apiRequest(
+      "/api/recent-payments"
+    );
 
     container.innerHTML = "";
 
-    if (!data.payments || data.payments.length === 0) {
-      container.textContent = "No recent payments yet.";
+    if (
+      !data.payments ||
+      data.payments.length === 0
+    ) {
+      container.textContent =
+        "No recent payments yet.";
       return;
     }
 
@@ -461,33 +562,43 @@ async function loadRecentPayments() {
       const avatar = document.createElement("img");
       avatar.className = "customer-avatar";
       avatar.alt = "";
-      avatar.src = payment.avatar || "/default-avatar.png";
+      avatar.src =
+        payment.avatar || "/default-avatar.png";
 
       const details = document.createElement("div");
-      details.className = "recent-payment-details";
+      details.className =
+        "recent-payment-details";
 
       const username = document.createElement("strong");
-      username.textContent = payment.username || "Player";
+      username.textContent =
+        payment.username || "Player";
 
       const rank = document.createElement("span");
-      rank.textContent = `${payment.rank || "Rank"} Rank Purchase`;
+      rank.textContent =
+        `${payment.rank || "Rank"} Rank Purchase`;
 
       details.append(username, rank);
       item.append(avatar, details);
 
       container.appendChild(item);
     });
+
   } catch (error) {
-    container.textContent = "Unable to load Recent Payments.";
+    container.textContent =
+      "Unable to load Recent Payments.";
+
     console.error(error);
   }
 }
 
 /* INITIALIZE */
 
-document.addEventListener("DOMContentLoaded", () => {
-  refreshLoginStatus();
-  updateRankDisplay();
-  loadLeaderboard();
-  loadRecentPayments();
-});
+document.addEventListener(
+  "DOMContentLoaded",
+  () => {
+    refreshLoginStatus();
+    updateRankDisplay();
+    loadLeaderboard();
+    loadRecentPayments();
+  }
+);

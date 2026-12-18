@@ -1,14 +1,16 @@
 {
   "name": "aetheris-helper-application",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Aetheris SMP Helper Application website with Discord webhook delivery",
+  "description": "Aetheris SMP Helper Application with Discord OAuth2 and staff approval buttons",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
+    "discord.js": "^14.19.3",
     "dotenv": "^16.4.7",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "express-session": "^1.18.1"
   }
 }

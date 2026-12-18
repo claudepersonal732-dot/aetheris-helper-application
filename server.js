@@ -1539,10 +1539,10 @@ async function runLuckPerms(ign, rank, edition) {
 }
 
 
+
 // ==================================================
 // PAYMENT APPROVAL / REJECTION
 // ==================================================
-
 
 async function handlePaymentDecision(
   interaction,
@@ -1550,32 +1550,43 @@ async function handlePaymentDecision(
   paymentId
 ) {
   if (!canReview(interaction)) {
-    return interaction.reply({
+    return interaction.followUp({
       content: "You do not have permission to review payments.",
       ephemeral: true
     });
   }
 
-  // Acknowledge the Discord button immediately.
-  await interaction.deferReply({ ephemeral: true });
-
   try {
-    // Find payment record.
+    if (!supabaseReady) {
+      return interaction.followUp({
+        content: "Payment database is unavailable.",
+        ephemeral: true
+      });
+    }
+
     const { data: payment, error } = await supabase
       .from("aetheris_payments")
       .select("*")
       .eq("id", paymentId)
       .maybeSingle();
 
-    if (error || !payment) {
+    if (error) {
       console.error("Payment lookup error:", error);
-      return interaction.editReply("Payment record not found.");
+      throw new Error("Could not retrieve payment record.");
+    }
+
+    if (!payment) {
+      return interaction.followUp({
+        content: "Payment record not found.",
+        ephemeral: true
+      });
     }
 
     if (payment.status !== "pending") {
-      return interaction.editReply(
-        `This payment has already been reviewed. Status: ${payment.status}`
-      );
+      return interaction.followUp({
+        content: `This payment has already been reviewed. Status: ${payment.status}`,
+        ephemeral: true
+      });
     }
 
     // REJECT PAYMENT
@@ -1592,30 +1603,42 @@ async function handlePaymentDecision(
           .eq("status", "pending")
           .select("id");
 
-      if (updateError || !updated || updated.length === 0) {
+      if (updateError) {
         console.error("Payment rejection error:", updateError);
-        return interaction.editReply(
-          "Could not update payment status."
-        );
+        throw new Error("Could not update payment status.");
       }
 
-      await interaction.editReply("Payment rejected successfully.");
+      if (!updated || updated.length === 0) {
+        return interaction.followUp({
+          content: "This payment is already being reviewed or processed.",
+          ephemeral: true
+        });
+      }
 
       await interaction.message.edit({
         content: `Payment rejected by ${interaction.user.tag}.`,
         components: []
-      }).catch(error => {
-        console.error("Payment message edit error:", error);
       });
 
-      return;
+      return interaction.followUp({
+        content: "Payment rejected successfully.",
+        ephemeral: true
+      });
     }
 
     // APPROVE PAYMENT
+    if (action !== "approve") {
+      return interaction.followUp({
+        content: "Invalid payment action.",
+        ephemeral: true
+      });
+    }
+
     if (!rconReady()) {
-      return interaction.editReply(
-        "RCON is not configured. No rank was assigned."
-      );
+      return interaction.followUp({
+        content: "RCON is not configured. No rank was assigned.",
+        ephemeral: true
+      });
     }
 
     // Claim payment to prevent duplicate approvals.
@@ -1629,16 +1652,16 @@ async function handlePaymentDecision(
         .eq("status", "pending")
         .select("id");
 
-    if (
-      claimError ||
-      !claimed ||
-      claimed.length === 0
-    ) {
+    if (claimError) {
       console.error("Payment claim error:", claimError);
+      throw new Error("Could not claim payment for processing.");
+    }
 
-      return interaction.editReply(
-        "This payment is already being reviewed or has been processed."
-      );
+    if (!claimed || claimed.length === 0) {
+      return interaction.followUp({
+        content: "This payment is already being reviewed or processed.",
+        ephemeral: true
+      });
     }
 
     // Assign and verify LuckPerms rank.
@@ -1652,7 +1675,7 @@ async function handlePaymentDecision(
       throw new Error("LuckPerms rank assignment was not verified.");
     }
 
-    // Update payment only after successful verification.
+    // Only mark approved after successful verification.
     const { data: updated, error: updateError } =
       await supabase
         .from("aetheris_payments")
@@ -1666,27 +1689,32 @@ async function handlePaymentDecision(
         .eq("status", "processing")
         .select("id");
 
-    if (
-      updateError ||
-      !updated ||
-      updated.length === 0
-    ) {
+    if (updateError) {
       console.error("Payment approval DB error:", updateError);
-
-      return interaction.editReply(
-        "Rank assignment was verified, but the payment database update failed. Check the payment record manually."
+      throw new Error(
+        "Rank assignment was verified, but the payment database update failed."
       );
     }
 
-    await interaction.editReply(
-      `Payment approved! Verified ${payment.rank} rank for ${result.target} (${payment.edition}).`
-    );
+    if (!updated || updated.length === 0) {
+      throw new Error(
+        "Rank assignment was verified, but payment status could not be updated."
+      );
+    }
 
     await interaction.message.edit({
-      content: `Payment approved by ${interaction.user.tag}.`,
+      content:
+        `Payment approved by ${interaction.user.tag}.\n` +
+        `Player: ${payment.ign}\n` +
+        `Rank: ${payment.rank}\n` +
+        `Edition: ${payment.edition}`,
       components: []
-    }).catch(error => {
-      console.error("Payment message edit error:", error);
+    });
+
+    await interaction.followUp({
+      content:
+        `Payment approved! Verified ${payment.rank} rank for ${result.target} (${payment.edition}).`,
+      ephemeral: true
     });
 
     console.log(
@@ -1694,7 +1722,7 @@ async function handlePaymentDecision(
     );
 
   } catch (error) {
-    console.error("Payment approval error:", error);
+    console.error("Payment decision error:", error);
 
     // Keep processing status if assignment could not be verified.
     await supabase
@@ -1713,10 +1741,13 @@ async function handlePaymentDecision(
         console.error("Payment error recording failed:", dbError);
       });
 
-    await interaction.editReply(
-      "Rank assignment could not be verified. Payment remains processing. Check LuckPerms manually before retrying."
-    ).catch(replyError => {
-      console.error("Discord reply error:", replyError);
+    await interaction.followUp({
+      content:
+        `Payment could not be completed: ${String(error.message || error)}\n` +
+        "The payment may remain processing. Check LuckPerms manually before retrying.",
+      ephemeral: true
+    }).catch(replyError => {
+      console.error("Discord follow-up error:", replyError);
     });
   }
 }
@@ -1734,39 +1765,38 @@ async function handleHelperDecision(
   edition
 ) {
   if (!canReview(interaction)) {
-    return interaction.reply({
+    return interaction.followUp({
       content: "You do not have permission to review applications.",
       ephemeral: true
     });
   }
 
+  // REJECT HELPER APPLICATION
   if (action === "reject") {
-    await interaction.update({
+    await interaction.message.edit({
       content: `Helper application rejected by ${interaction.user.tag}.`,
       components: []
     });
 
-    return;
+    return interaction.followUp({
+      content: "Helper application rejected.",
+      ephemeral: true
+    });
   }
 
-  await interaction.deferReply({ ephemeral: true });
-
   try {
-    if (
-      !ign ||
-      !["Java", "Bedrock"].includes(edition)
-    ) {
-      throw new Error(
-        "Minecraft IGN or edition is missing."
-      );
+    if (!ign || !["Java", "Bedrock"].includes(edition)) {
+      throw new Error("Minecraft IGN or edition is missing.");
     }
 
+    // Assign Minecraft Helper rank.
     const result = await runLuckPerms(
       ign,
       "helper",
       edition
     );
 
+    // Assign Discord Helper role.
     const guild = await bot.guilds.fetch(
       process.env.DISCORD_GUILD_ID
     );
@@ -1778,10 +1808,6 @@ async function handleHelperDecision(
       `Helper application approved by ${interaction.user.tag}`
     );
 
-    await interaction.editReply(
-      `Helper application approved. Verified Minecraft Helper group for ${result.target}, and Discord Helper role assigned.`
-    );
-
     await interaction.message.edit({
       content:
         `Helper application approved by ${interaction.user.tag}.\n` +
@@ -1791,17 +1817,23 @@ async function handleHelperDecision(
       components: []
     });
 
-  } catch (error) {
-    console.error(
-      "Helper approval error:",
-      error
-    );
+    await interaction.followUp({
+      content:
+        `Helper application approved. Verified Minecraft Helper group for ${result.target}, and Discord Helper role assigned.`,
+      ephemeral: true
+    });
 
-    await interaction.editReply(
-      "Could not verify Helper rank assignment. Check LuckPerms, Floodgate username prefix, bot permissions and role hierarchy manually."
-    );
+  } catch (error) {
+    console.error("Helper approval error:", error);
+
+    await interaction.followUp({
+      content:
+        `Could not complete Helper approval: ${String(error.message || error)}. Check LuckPerms, Floodgate, bot permissions and role hierarchy.`,
+      ephemeral: true
+    });
   }
 }
+
 
 // ==================================================
 // DISCORD BUTTON HANDLER
@@ -1810,16 +1842,42 @@ async function handleHelperDecision(
 bot.on("interactionCreate", async interaction => {
   if (!interaction.isButton()) return;
 
-  try {
-    const [customId, targetId] =
-      interaction.customId.split(":");
+  const [customId, targetId] =
+    interaction.customId.split(":");
 
-    if (
-      customId === "aetheris_payment_approve" ||
-      customId === "aetheris_payment_reject"
-    ) {
+  const isPaymentButton = [
+    "aetheris_payment_approve",
+    "aetheris_payment_reject"
+  ].includes(customId);
+
+  const isHelperButton = [
+    "aetheris_approve",
+    "aetheris_reject"
+  ].includes(customId);
+
+  // Ignore unrelated buttons.
+  if (!isPaymentButton && !isHelperButton) return;
+
+  // ACKNOWLEDGE THE BUTTON IMMEDIATELY.
+  // This must happen before database or RCON requests.
+  try {
+    await interaction.deferUpdate();
+  } catch (error) {
+    console.error("Discord button acknowledgment failed:", error);
+    return;
+  }
+
+  try {
+    if (!targetId) {
+      return interaction.followUp({
+        content: "Invalid button data.",
+        ephemeral: true
+      });
+    }
+
+    if (isPaymentButton) {
       if (!supabaseReady) {
-        return interaction.reply({
+        return interaction.followUp({
           content: "Payment database is unavailable.",
           ephemeral: true
         });
@@ -1839,10 +1897,7 @@ bot.on("interactionCreate", async interaction => {
       return;
     }
 
-    if (
-      customId === "aetheris_approve" ||
-      customId === "aetheris_reject"
-    ) {
+    if (isHelperButton) {
       const action =
         customId === "aetheris_approve"
           ? "approve"
@@ -1866,29 +1921,23 @@ bot.on("interactionCreate", async interaction => {
         ign,
         edition
       );
+
+      return;
     }
 
   } catch (error) {
-    console.error(
-      "Discord interaction error:",
-      error
-    );
+    console.error("Discord interaction error:", error);
 
-    const reply = {
-      content: "Could not process this decision. Check bot permissions and server configuration.",
+    await interaction.followUp({
+      content:
+        "Could not process this decision. Check the server logs and bot permissions.",
       ephemeral: true
-    };
-
-    if (
-      interaction.replied ||
-      interaction.deferred
-    ) {
-      await interaction.followUp(reply).catch(() => {});
-    } else {
-      await interaction.reply(reply).catch(() => {});
-    }
+    }).catch(replyError => {
+      console.error("Discord error reply failed:", replyError);
+    });
   }
 });
+
 
 // ==================================================
 // MULTER ERROR HANDLER

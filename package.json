@@ -3,7 +3,7 @@
   "name": "aetheris-helper-application",
   "version": "1.3.0",
   "private": true,
-  "description": "Aetheris SMP Helper Application with Discord OAuth2, staff approvals, and GCash rank payments",
+  "description": "Aetheris SMP Helper Application and Rank Store",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

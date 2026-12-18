@@ -12,6 +12,7 @@
     <header class="header">
       <h1>AETHERIS SMP</h1>
       <p>RANK STORE</p>
+      <p>Unlock exclusive perks and support the server.</p>
     </header>
 
     <section class="card">
@@ -29,8 +30,12 @@
           <option value="Vortex">Vortex - ₱350</option>
           <option value="Nimbus">Nimbus - ₱300</option>
           <option value="Solstice">Solstice - ₱250</option>
-          <option value="Testing">Testing - ₱1</option>
         </select>
+
+        <div id="rank-perks" class="rank-perks">
+          <h3>Rank Perks</h3>
+          <p>Select a rank to view its perks.</p>
+        </div>
 
         <label for="ign">Minecraft Username</label>
         <input
@@ -51,6 +56,38 @@
           <option value="Java">Java Edition</option>
           <option value="Bedrock">Bedrock Edition</option>
         </select>
+
+        <div class="discount-section">
+          <h3>Discount Code</h3>
+          <label for="discount-code">Enter your code</label>
+          <div class="discount-input">
+            <input
+              id="discount-code"
+              name="discount_code"
+              type="text"
+              placeholder="Enter discount code"
+              maxlength="50"
+              autocomplete="off"
+            >
+            <button type="button" id="apply-discount">Apply</button>
+          </div>
+          <p id="discount-status" role="status"></p>
+        </div>
+
+        <div class="price-summary">
+          <div>
+            <span>Original Price</span>
+            <strong id="original-price">₱0.00</strong>
+          </div>
+          <div>
+            <span>Discount</span>
+            <strong id="discount-amount">₱0.00</strong>
+          </div>
+          <div>
+            <span>Total Amount</span>
+            <strong id="final-price">₱0.00</strong>
+          </div>
+        </div>
 
         <label for="reference">GCash Reference Number</label>
         <input
@@ -77,6 +114,34 @@
         <p id="store-status" role="status"></p>
       </form>
     </section>
+
+    <section class="card">
+      <h2>Top Customers</h2>
+      <p>Our top supporters in Aetheris SMP.</p>
+      <div id="leaderboard">
+        <p>Loading leaderboard...</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Recent Payments</h2>
+      <p>Latest approved rank purchases.</p>
+      <div id="recent-payments">
+        <p>Loading recent payments...</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Join Our Community</h2>
+      <p>Be part of the Aetheris SMP community.</p>
+      <a href="https://discord.gg/Rhgt9PfQPE" target="_blank" rel="noopener noreferrer">
+        Join Aetheris Discord
+      </a>
+    </section>
+
+    <footer class="footer">
+      <p>© 2026 Aetheris SMP. All rights reserved.</p>
+    </footer>
   </main>
 
   <script src="script.js"></script>

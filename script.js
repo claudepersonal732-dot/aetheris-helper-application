@@ -1,182 +1,214 @@
 
-async function getMe() {
-  const response = await fetch("/api/me");
-  if (!response.ok) throw new Error("Could not check login.");
-  return response.json();
+const API = "";
+
+async function apiRequest(url, options = {}) {
+  const response = await fetch(`${API}${url}`, {
+    credentials: "include",
+    ...options
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.error || data.message || "Something went wrong.");
+  }
+
+  return data;
 }
 
-function setStatus(element, message, type = "") {
+function setStatus(element, message, success = false) {
   if (!element) return;
   element.textContent = message;
-  element.className = "status-message " + type;
+  element.style.color = success ? "#55e69b" : "#ff7777";
 }
 
-function setLoading(button, loading, originalText) {
-  if (!button) return;
-  button.disabled = loading;
-  button.textContent = loading ? "Please wait..." : originalText;
+function validateMinecraftIGN(ign) {
+  return /^[A-Za-z0-9._]{1,16}$/.test(ign);
 }
 
-async function setupLogout() {
-  const button = document.getElementById("logout-button");
-  if (!button) return;
+async function refreshLoginStatus() {
+  const loginStatus = document.getElementById("login-status");
+  const loginButton = document.getElementById("discord-login");
+  const logoutButton = document.getElementById("discord-logout");
 
-  button.addEventListener("click", async () => {
-    button.disabled = true;
+  try {
+    const data = await apiRequest("/api/me");
+
+    if (data.user) {
+      loginStatus.textContent =
+        `Logged in as ${data.user.username || data.user.global_name || "Discord user"}`;
+
+      loginButton.hidden = true;
+      logoutButton.hidden = false;
+    } else {
+      loginStatus.textContent = "Please login with Discord.";
+      loginButton.hidden = false;
+      logoutButton.hidden = true;
+    }
+  } catch (error) {
+    loginStatus.textContent = "Unable to check Discord login.";
+    loginButton.hidden = false;
+    logoutButton.hidden = true;
+  }
+}
+
+function setupDiscordLogin() {
+  const loginButton = document.getElementById("discord-login");
+  const logoutButton = document.getElementById("discord-logout");
+
+  if (loginButton) {
+    loginButton.addEventListener("click", () => {
+      const currentPage = window.location.pathname;
+
+      sessionStorage.setItem("aetheris_return_page", currentPage);
+      window.location.href = "/auth/discord";
+    });
+  }
+
+  if (logoutButton) {
+    logoutButton.addEventListener("click", async () => {
+      try {
+        await apiRequest("/auth/logout", {
+          method: "POST"
+        });
+
+        window.location.reload();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+  }
+}
+
+function setupApplication() {
+  const form = document.getElementById("application");
+  const submitButton = document.getElementById("submit");
+  const statusText = document.getElementById("status");
+
+  if (!form) return;
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const formData = new FormData(form);
+    const values = Object.fromEntries(formData.entries());
+
+    if (!validateMinecraftIGN(values.ign || "")) {
+      setStatus(
+        statusText,
+        "Invalid Minecraft username. Use letters, numbers, dots, or underscores."
+      );
+      return;
+    }
+
+    if (!["Java", "Bedrock"].includes(values.edition)) {
+      setStatus(statusText, "Please select Java or Bedrock Edition.");
+      return;
+    }
+
+    const login = await apiRequest("/api/me").catch(() => null);
+
+    if (!login || !login.user) {
+      setStatus(statusText, "Please login with Discord first.");
+      return;
+    }
+
     try {
-      await fetch("/auth/logout", { method: "POST" });
-      window.location.href = "/";
-    } catch {
-      button.disabled = false;
+      submitButton.disabled = true;
+      submitButton.textContent = "Submitting...";
+
+      await apiRequest("/api/apply", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(values)
+      });
+
+      setStatus(
+        statusText,
+        "Application submitted successfully! Please wait for staff review.",
+        true
+      );
+
+      form.reset();
+    } catch (error) {
+      setStatus(statusText, error.message);
+    } finally {
+      submitButton.disabled = false;
+      submitButton.textContent = "Submit Application";
     }
   });
 }
 
-async function setupApplication() {
-  const loginPanel = document.getElementById("login-panel");
-  const applicationPanel = document.getElementById("application-panel");
+function setupStore() {
+  const form = document.getElementById("store-form");
+  const submitButton = document.getElementById("store-submit");
+  const statusText = document.getElementById("store-status");
 
-  if (!loginPanel || !applicationPanel) return;
+  if (!form) return;
 
-  try {
-    const data = await getMe();
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
 
-    if (!data.loggedIn) return;
+    const formData = new FormData(form);
+    const ign = formData.get("ign");
+    const edition = formData.get("edition");
+    const receipt = formData.get("receipt");
 
-    loginPanel.classList.add("hidden");
-    applicationPanel.classList.remove("hidden");
-
-    document.getElementById("application-user").textContent =
-      data.user?.username || "Discord User";
-
-    const form = document.getElementById("application-form");
-    const button = document.getElementById("application-submit");
-    const status = document.getElementById("application-status");
-
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-
-      setStatus(status, "");
-      setLoading(button, true, "Submit Application");
-
-      try {
-        const formData = new FormData(form);
-        const payload = Object.fromEntries(formData.entries());
-
-        const response = await fetch("/api/apply", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-
-        const result = await response.json();
-
-        if (!response.ok || !result.ok) {
-          throw new Error(result.error || "Application submission failed.");
-        }
-
-        setStatus(status, "Your application has been submitted successfully!", "success");
-        form.reset();
-      } catch (error) {
-        setStatus(status, error.message, "error");
-      } finally {
-        setLoading(button, false, "Submit Application");
-      }
-    });
-
-    await setupLogout();
-
-  } catch (error) {
-    setStatus(
-      document.getElementById("application-status"),
-      error.message,
-      "error"
-    );
-  }
-}
-
-async function setupStore() {
-  const loginPanel = document.getElementById("store-login-panel");
-  const storePanel = document.getElementById("store-panel");
-
-  if (!loginPanel || !storePanel) return;
-
-  try {
-    const data = await getMe();
-
-    if (!data.loggedIn) return;
-
-    loginPanel.classList.add("hidden");
-    storePanel.classList.remove("hidden");
-
-    document.getElementById("store-user").textContent =
-      data.user?.username || "Discord User";
-
-    const configResponse = await fetch("/api/store-config");
-
-    if (!configResponse.ok) {
-      throw new Error("Could not load store configuration.");
+    if (!validateMinecraftIGN(ign || "")) {
+      setStatus(
+        statusText,
+        "Invalid Minecraft username. Use letters, numbers, dots, or underscores."
+      );
+      return;
     }
 
-    const config = await configResponse.json();
+    if (!["Java", "Bedrock"].includes(edition)) {
+      setStatus(statusText, "Please select Java or Bedrock Edition.");
+      return;
+    }
 
-    document.getElementById("gcash-number").textContent =
-      config.gcashNumber || "Unavailable";
+    if (!receipt || !receipt.size) {
+      setStatus(statusText, "Please upload your payment screenshot.");
+      return;
+    }
 
-    document.getElementById("gcash-name").textContent =
-      config.gcashAccountName || "Unavailable";
+    const login = await apiRequest("/api/me").catch(() => null);
 
-    const form = document.getElementById("payment-form");
-    const button = document.getElementById("payment-submit");
-    const status = document.getElementById("payment-status");
+    if (!login || !login.user) {
+      setStatus(statusText, "Please login with Discord first.");
+      return;
+    }
 
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
+    try {
+      submitButton.disabled = true;
+      submitButton.textContent = "Submitting...";
 
-      setStatus(status, "");
-      setLoading(button, true, "Submit Purchase");
+      await apiRequest("/api/payments", {
+        method: "POST",
+        body: formData
+      });
 
-      try {
-        const formData = new FormData(form);
+      setStatus(
+        statusText,
+        "Payment submitted successfully! Please wait for staff verification.",
+        true
+      );
 
-        const response = await fetch("/api/payments", {
-          method: "POST",
-          body: formData
-        });
-
-        const result = await response.json();
-
-        if (!response.ok || !result.ok) {
-          throw new Error(result.error || "Purchase submission failed.");
-        }
-
-        setStatus(
-          status,
-          "Purchase submitted! Please wait for staff to verify your payment.",
-          "success"
-        );
-
-        form.reset();
-
-      } catch (error) {
-        setStatus(status, error.message, "error");
-      } finally {
-        setLoading(button, false, "Submit Purchase");
-      }
-    });
-
-    await setupLogout();
-
-  } catch (error) {
-    setStatus(
-      document.getElementById("payment-status"),
-      error.message,
-      "error"
-    );
-  }
+      form.reset();
+    } catch (error) {
+      setStatus(statusText, error.message);
+    } finally {
+      submitButton.disabled = false;
+      submitButton.textContent = "Submit Payment";
+    }
+  });
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  setupDiscordLogin();
+  refreshLoginStatus();
   setupApplication();
   setupStore();
 });

@@ -307,6 +307,17 @@ function requireLogin(req, res, next) {
   next();
 }
 
+function canReview(interaction) {
+  return Boolean(
+    interaction.memberPermissions?.has(
+      PermissionsBitField.Flags.Administrator
+    ) ||
+    interaction.memberPermissions?.has(
+      PermissionsBitField.Flags.ManageGuild
+    )
+  );
+}
+
 function safeNextPage(value) {
   const allowed = ["/", "/application", "/store"];
   return allowed.includes(value) ? value : "/";

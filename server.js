@@ -1398,11 +1398,44 @@ app.post(
 // LUCKPERMS / RCON
 // ==================================================
 
+
+ // ==================================================
+// LUCKPERMS / RCON - JAVA + FLOODGATE UUID FIX
+// ==================================================
+
 function cleanMinecraftOutput(value) {
   return String(value || "")
     .replace(/\u001b\[[0-9;]*m/g, "")
     .replace(/§[0-9a-fk-or]/gi, "")
     .trim();
+}
+
+function floodgateIntArrayToUUID(output) {
+  const match = String(output).match(
+    /\[I;\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\]/
+  );
+
+  if (!match) {
+    throw new Error(
+      "Could not retrieve Floodgate UUID. Make sure the Bedrock player is online."
+    );
+  }
+
+  const hex = match.slice(1)
+    .map(value =>
+      (Number(value) >>> 0)
+        .toString(16)
+        .padStart(8, "0")
+    )
+    .join("");
+
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32)
+  ].join("-");
 }
 
 async function runLuckPerms(ign, rank, edition) {
@@ -1439,49 +1472,69 @@ async function runLuckPerms(ign, rank, edition) {
   });
 
   try {
-    const setResponse = await rcon.send(
-      `lp user ${target} parent set ${cleanRank}`
-    );
+    let luckPermsTarget = target;
 
-    console.log(
-      `LuckPerms set response for ${target}:`,
-      setResponse
-    );
+    // Resolve Bedrock player UUID through Floodgate.
+    if (cleanEdition === "Bedrock") {
+      const uuidResponse = await rcon.send(
+        `minecraft:execute as ${target} run data get entity @s UUID`
+      );
 
-    // Query LuckPerms after setting the group.
-    const verifyResponse = await rcon.send(
-      `lp user ${target} parent info`
-    );
+      luckPermsTarget =
+        floodgateIntArrayToUUID(uuidResponse);
 
-    const cleanResponse = cleanMinecraftOutput(
-      verifyResponse
-    );
-
-    console.log(
-      `LuckPerms verification for ${target}:`,
-      cleanResponse
-    );
-
-    if (!cleanResponse) {
-      throw new Error(
-        "LuckPerms verification returned an empty response. Manual verification required."
+      console.log(
+        `Floodgate UUID resolved for ${target}: ${luckPermsTarget}`
       );
     }
 
-    // Only accept a clearly identifiable exact group name.
+    // Assign LuckPerms group.
+    const setResponse = await rcon.send(
+      `lp user ${luckPermsTarget} parent set ${cleanRank}`
+    );
+
+    console.log(
+      "LuckPerms set response:",
+      cleanMinecraftOutput(setResponse)
+    );
+
+    // Verify the assigned group.
+    const verifyResponse = await rcon.send(
+      `lp user ${luckPermsTarget} info`
+    );
+
+    const cleanResponse =
+      cleanMinecraftOutput(verifyResponse);
+
+    console.log(
+      "LuckPerms verification:",
+      cleanResponse
+    );
+
+    const parentSection =
+      cleanResponse.split(/Parent Groups:/i)[1]
+        ?.split(/Contextual Data:/i)[0] || "";
+
     const groupPattern = new RegExp(
       `(^|[^a-z0-9_-])${cleanRank}([^a-z0-9_-]|$)`,
       "i"
     );
 
-    if (!groupPattern.test(cleanResponse)) {
+    if (!groupPattern.test(parentSection)) {
       throw new Error(
-        `Could not verify ${cleanRank} group for ${target}. Response: ${cleanResponse}`
+        `Could not verify ${cleanRank} group. Response: ${cleanResponse}`
       );
     }
 
+    console.log(
+      `LuckPerms successfully verified: ${luckPermsTarget} -> ${cleanRank}`
+    );
+
     return {
-      target,
+      success: true,
+      target: luckPermsTarget,
+      username: target,
+      edition: cleanEdition,
       rank: cleanRank,
       setResponse: cleanMinecraftOutput(setResponse),
       verifyResponse: cleanResponse
@@ -1492,25 +1545,6 @@ async function runLuckPerms(ign, rank, edition) {
   }
 }
 
-// ==================================================
-// STAFF PERMISSIONS
-// ==================================================
-
-function canReview(interaction) {
-  const permissions = interaction.memberPermissions;
-
-  return Boolean(
-    permissions &&
-    (
-      permissions.has(
-        PermissionsBitField.Flags.Administrator
-      ) ||
-      permissions.has(
-        PermissionsBitField.Flags.ManageRoles
-      )
-    )
-  );
-}
 
 // ==================================================
 // PAYMENT APPROVAL / REJECTION

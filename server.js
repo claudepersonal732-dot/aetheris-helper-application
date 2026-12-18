@@ -1840,6 +1840,11 @@ async function handleHelperDecision(
 // ==================================================
 
 bot.on("interactionCreate", async interaction => {
+  console.log("DISCORD INTERACTION RECEIVED:", {
+    customId: interaction.customId,
+    isButton: interaction.isButton(),
+    user: interaction.user?.tag
+  });
   if (!interaction.isButton()) return;
 
   const [customId, targetId] =

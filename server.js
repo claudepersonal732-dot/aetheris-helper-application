@@ -1,4 +1,3 @@
-
 require("dotenv").config();
 
 const express = require("express");
@@ -322,12 +321,14 @@ function rconReady() {
 }
 
 function validateMinecraftIgn(ign, edition) {
+  const username = String(ign || "").trim();
+
   if (edition === "Java") {
-    return /^[A-Za-z0-9_]{1,16}$/.test(ign);
+    return /^[A-Za-z0-9_]{1,16}$/.test(username);
   }
 
   if (edition === "Bedrock") {
-    return /^[A-Za-z0-9._]{1,16}$/.test(ign);
+    return /^[A-Za-z0-9._]{1,16}$/.test(username);
   }
 
   return false;
@@ -621,9 +622,7 @@ app.get("/auth/discord/callback", async (req, res) => {
       "Discord login error. Please try again."
     );
   }
-});
-
-// ==================================================
+});// ==================================================
 // CURRENT USER
 // ==================================================
 
@@ -1395,31 +1394,43 @@ app.post(
       });
     }
   }
-);
-
-// ==================================================
+);// ==================================================
 // LUCKPERMS / RCON
 // ==================================================
+
+function cleanMinecraftOutput(value) {
+  return String(value || "")
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .replace(/§[0-9a-fk-or]/gi, "")
+    .trim();
+}
 
 async function runLuckPerms(ign, rank, edition) {
   if (!rconReady()) {
     throw new Error("RCON is not configured.");
   }
 
-  if (!validateMinecraftIgn(ign, edition)) {
+  const cleanIgn = String(ign || "").trim();
+  const cleanEdition = String(edition || "").trim();
+  const cleanRank = String(rank || "").trim().toLowerCase();
+
+  if (!validateMinecraftIgn(cleanIgn, cleanEdition)) {
     throw new Error("Invalid Minecraft username or edition.");
   }
 
   const validRanks = [
-    ...Object.keys(RANKS),
+    ...Object.keys(RANKS).map(value => value.toLowerCase()),
     "helper"
   ];
 
-  if (!validRanks.includes(rank)) {
+  if (!validRanks.includes(cleanRank)) {
     throw new Error("Invalid rank.");
   }
 
-  const target = getLuckPermsUsername(ign, edition);
+  const target = getLuckPermsUsername(
+    cleanIgn,
+    cleanEdition
+  );
 
   const rcon = await Rcon.connect({
     host: process.env.RCON_HOST,
@@ -1428,16 +1439,53 @@ async function runLuckPerms(ign, rank, edition) {
   });
 
   try {
-    const result = await rcon.send(
-      `lp user ${target} parent set ${rank.toLowerCase()}`
+    const setResponse = await rcon.send(
+      `lp user ${target} parent set ${cleanRank}`
     );
 
     console.log(
-      `LuckPerms result for ${target}:`,
-      result
+      `LuckPerms set response for ${target}:`,
+      setResponse
     );
 
-    return result;
+    // Query LuckPerms after setting the group.
+    const verifyResponse = await rcon.send(
+      `lp user ${target} parent info`
+    );
+
+    const cleanResponse = cleanMinecraftOutput(
+      verifyResponse
+    );
+
+    console.log(
+      `LuckPerms verification for ${target}:`,
+      cleanResponse
+    );
+
+    if (!cleanResponse) {
+      throw new Error(
+        "LuckPerms verification returned an empty response. Manual verification required."
+      );
+    }
+
+    // Only accept a clearly identifiable exact group name.
+    const groupPattern = new RegExp(
+      `(^|[^a-z0-9_-])${cleanRank}([^a-z0-9_-]|$)`,
+      "i"
+    );
+
+    if (!groupPattern.test(cleanResponse)) {
+      throw new Error(
+        `Could not verify ${cleanRank} group for ${target}. Response: ${cleanResponse}`
+      );
+    }
+
+    return {
+      target,
+      rank: cleanRank,
+      setResponse: cleanMinecraftOutput(setResponse),
+      verifyResponse: cleanResponse
+    };
 
   } finally {
     await rcon.end();
@@ -1502,6 +1550,7 @@ async function handlePaymentDecision(
     });
   }
 
+  // REJECT PAYMENT
   if (action === "reject") {
     const { data: updated, error: updateError } =
       await supabase
@@ -1548,84 +1597,70 @@ async function handlePaymentDecision(
 
   await interaction.deferReply({ ephemeral: true });
 
+  // Claim payment to prevent duplicate approvals.
+  const { data: claimed, error: claimError } =
+    await supabase
+      .from("aetheris_payments")
+      .update({
+        status: "processing"
+      })
+      .eq("id", paymentId)
+      .eq("status", "pending")
+      .select("id");
+
+  if (
+    claimError ||
+    !claimed ||
+    claimed.length === 0
+  ) {
+    return interaction.editReply(
+      "This payment is already being reviewed or has been processed."
+    );
+  }
+
   try {
-    const { data: claimed, error: claimError } =
+    const result = await runLuckPerms(
+      payment.ign,
+      payment.rank,
+      payment.edition
+    );
+
+    const { data: updated, error: updateError } =
       await supabase
         .from("aetheris_payments")
         .update({
-          status: "processing"
+          status: "approved",
+          reviewed_by: interaction.user.id,
+          reviewed_at: new Date().toISOString(),
+          rcon_response: JSON.stringify(result)
         })
         .eq("id", paymentId)
-        .eq("status", "pending")
+        .eq("status", "processing")
         .select("id");
 
     if (
-      claimError ||
-      !claimed ||
-      claimed.length === 0
+      updateError ||
+      !updated ||
+      updated.length === 0
     ) {
+      console.error(
+        "Payment approval DB update error:",
+        updateError
+      );
+
       return interaction.editReply(
-        "This payment is already being reviewed or has been processed."
+        "The rank assignment was attempted, but the database update failed. Check the player's LuckPerms group and payment record manually. Do not approve again yet."
       );
     }
 
-    try {
-      const result = await runLuckPerms(
-        payment.ign,
-        payment.rank,
-        payment.edition
-      );
+    await interaction.editReply(
+      `Payment approved. Verified ${payment.rank} group for ${result.target} (${payment.edition}).`
+    );
 
-      const { data: updated, error: updateError } =
-        await supabase
-          .from("aetheris_payments")
-          .update({
-            status: "approved",
-            reviewed_by: interaction.user.id,
-            reviewed_at: new Date().toISOString(),
-            rcon_response: String(
-              result || "Rank command sent."
-            )
-          })
-          .eq("id", paymentId)
-          .eq("status", "processing")
-          .select("id");
-
-      if (
-        updateError ||
-        !updated ||
-        updated.length === 0
-      ) {
-        console.error(
-          "Payment approval DB update error:",
-          updateError
-        );
-
-        return interaction.editReply(
-          "The rank command was sent, but the database update failed. Check the player's rank and payment record before retrying."
-        );
-      }
-
-      await interaction.editReply(
-        `Payment approved. ${payment.rank} rank command sent to ${getLuckPermsUsername(payment.ign, payment.edition)} (${payment.edition}).`
-      );
-
-      await interaction.message.edit({
-        content: `Payment approved by ${interaction.user.tag}.`,
-        components: []
-      });
-
-    } catch (error) {
-      await supabase
-        .from("aetheris_payments")
-        .update({
-          status: "pending"
-        })
-        .eq("id", paymentId)
-        .eq("status", "processing");
-
-      throw error;
-    }
+    await interaction.message.edit({
+      content: `Payment approved by ${interaction.user.tag}.`,
+      components: []
+    });
 
   } catch (error) {
     console.error(
@@ -1633,8 +1668,17 @@ async function handlePaymentDecision(
       error
     );
 
+    // Keep processing status to avoid accidental duplicate assignment.
+    await supabase
+      .from("aetheris_payments")
+      .update({
+        rcon_response: `Verification error: ${String(error.message || error)}`
+      })
+      .eq("id", paymentId)
+      .eq("status", "processing");
+
     await interaction.editReply(
-      "Could not complete rank assignment. Check RCON, LuckPerms, Floodgate username prefix and server console before retrying."
+      "Rank assignment could not be verified. Payment is marked as processing. Check LuckPerms manually before attempting another assignment."
     );
   }
 }
@@ -1678,7 +1722,7 @@ async function handleHelperDecision(
       );
     }
 
-    await runLuckPerms(
+    const result = await runLuckPerms(
       ign,
       "helper",
       edition
@@ -1696,7 +1740,7 @@ async function handleHelperDecision(
     );
 
     await interaction.editReply(
-      "Helper application approved. Minecraft Helper rank and Discord Helper role assigned."
+      `Helper application approved. Verified Minecraft Helper group for ${result.target}, and Discord Helper role assigned.`
     );
 
     await interaction.message.edit({
@@ -1715,7 +1759,7 @@ async function handleHelperDecision(
     );
 
     await interaction.editReply(
-      "Could not complete Helper approval. Check RCON, LuckPerms, Floodgate username prefix, bot permissions and role hierarchy."
+      "Could not verify Helper rank assignment. Check LuckPerms, Floodgate username prefix, bot permissions and role hierarchy manually."
     );
   }
 }

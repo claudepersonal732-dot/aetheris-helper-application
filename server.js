@@ -1449,6 +1449,7 @@ function floodgateIntArrayToUUID(output) {
   ].join("-");
 }
 
+
 async function runLuckPerms(ign, rank, edition) {
   if (!rconReady()) {
     throw new Error("RCON is not configured.");
@@ -1456,6 +1457,7 @@ async function runLuckPerms(ign, rank, edition) {
 
   const cleanIgn = String(ign || "").trim();
   const cleanEdition = String(edition || "").trim();
+  const isBedrock = cleanEdition.toLowerCase() === "bedrock";
   const cleanRank = String(rank || "").trim().toLowerCase();
 
   if (!validateMinecraftIgn(cleanIgn, cleanEdition)) {
@@ -1471,10 +1473,7 @@ async function runLuckPerms(ign, rank, edition) {
     throw new Error("Invalid rank.");
   }
 
-  const target = getLuckPermsUsername(
-    cleanIgn,
-    cleanEdition
-  );
+  const target = getLuckPermsUsername(cleanIgn, cleanEdition);
 
   const rcon = await Rcon.connect({
     host: process.env.RCON_HOST,
@@ -1485,42 +1484,29 @@ async function runLuckPerms(ign, rank, edition) {
   try {
     let luckPermsTarget = target;
 
-    // Resolve Bedrock player UUID through Floodgate.
-    if (cleanEdition === "Bedrock") {
+    if (isBedrock) {
       const uuidResponse = await rcon.send(
         `minecraft:execute as ${target} run data get entity @s UUID`
       );
 
-      luckPermsTarget =
-        floodgateIntArrayToUUID(uuidResponse);
+      luckPermsTarget = floodgateIntArrayToUUID(uuidResponse);
 
-      console.log(
-        `Floodgate UUID resolved for ${target}: ${luckPermsTarget}`
-      );
+      console.log(`Floodgate UUID resolved for ${target}: ${luckPermsTarget}`);
     }
 
-    // Assign LuckPerms group.
     const setResponse = await rcon.send(
       `lp user ${luckPermsTarget} parent set ${cleanRank}`
     );
 
-    console.log(
-      "LuckPerms set response:",
-      cleanMinecraftOutput(setResponse)
-    );
+    console.log("LuckPerms set response:", JSON.stringify(setResponse));
 
-    // Verify the assigned group.
     const verifyResponse = await rcon.send(
       `lp user ${luckPermsTarget} info`
     );
 
-    const cleanResponse =
-      cleanMinecraftOutput(verifyResponse);
+    const cleanResponse = cleanMinecraftOutput(verifyResponse);
 
-    console.log(
-      "LuckPerms verification:",
-      cleanResponse
-    );
+    console.log("LuckPerms verification:", JSON.stringify(cleanResponse));
 
     const parentSection =
       cleanResponse.split(/Parent Groups:/i)[1]
@@ -1533,13 +1519,9 @@ async function runLuckPerms(ign, rank, edition) {
 
     if (!groupPattern.test(parentSection)) {
       throw new Error(
-        `Could not verify ${cleanRank} group. Response: ${cleanResponse}`
+        `Could not verify ${cleanRank}. Target: ${luckPermsTarget}. Response: ${cleanResponse || "EMPTY RCON RESPONSE"}`
       );
     }
-
-    console.log(
-      `LuckPerms successfully verified: ${luckPermsTarget} -> ${cleanRank}`
-    );
 
     return {
       success: true,

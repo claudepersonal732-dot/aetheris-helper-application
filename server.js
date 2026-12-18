@@ -333,12 +333,21 @@ function validateMinecraftIgn(ign, edition) {
   return false;
 }
 
+// ==================================================
+// FLOODGATE BEDROCK USERNAME FIX
+// ==================================================
+
 function getLuckPermsUsername(ign, edition) {
-  if (edition === "Bedrock" && !ign.startsWith("_")) {
-    return `_${ign}`;
+  const username = String(ign || "").trim();
+  const cleanEdition = String(edition || "").trim();
+
+  if (cleanEdition === "Bedrock") {
+    return username.startsWith(".")
+      ? username
+      : `.${username}`;
   }
 
-  return ign;
+  return username;
 }
 
 function getDiscordOAuthUrl(state) {

@@ -1543,6 +1543,7 @@ async function runLuckPerms(ign, rank, edition) {
 // PAYMENT APPROVAL / REJECTION
 // ==================================================
 
+
 async function handlePaymentDecision(
   interaction,
   action,
@@ -1555,103 +1556,103 @@ async function handlePaymentDecision(
     });
   }
 
-  const { data: payment, error } = await supabase
-    .from("aetheris_payments")
-    .select("*")
-    .eq("id", paymentId)
-    .maybeSingle();
+  // Acknowledge the Discord button immediately.
+  await interaction.deferReply({ ephemeral: true });
 
-  if (error || !payment) {
-    console.error("Payment lookup error:", error);
+  try {
+    // Find payment record.
+    const { data: payment, error } = await supabase
+      .from("aetheris_payments")
+      .select("*")
+      .eq("id", paymentId)
+      .maybeSingle();
 
-    return interaction.reply({
-      content: "Payment record not found.",
-      ephemeral: true
-    });
-  }
+    if (error || !payment) {
+      console.error("Payment lookup error:", error);
+      return interaction.editReply("Payment record not found.");
+    }
 
-  if (payment.status !== "pending") {
-    return interaction.reply({
-      content: `This payment has already been reviewed. Status: ${payment.status}`,
-      ephemeral: true
-    });
-  }
+    if (payment.status !== "pending") {
+      return interaction.editReply(
+        `This payment has already been reviewed. Status: ${payment.status}`
+      );
+    }
 
-  // REJECT PAYMENT
-  if (action === "reject") {
-    const { data: updated, error: updateError } =
+    // REJECT PAYMENT
+    if (action === "reject") {
+      const { data: updated, error: updateError } =
+        await supabase
+          .from("aetheris_payments")
+          .update({
+            status: "rejected",
+            reviewed_by: interaction.user.id,
+            reviewed_at: new Date().toISOString()
+          })
+          .eq("id", paymentId)
+          .eq("status", "pending")
+          .select("id");
+
+      if (updateError || !updated || updated.length === 0) {
+        console.error("Payment rejection error:", updateError);
+        return interaction.editReply(
+          "Could not update payment status."
+        );
+      }
+
+      await interaction.editReply("Payment rejected successfully.");
+
+      await interaction.message.edit({
+        content: `Payment rejected by ${interaction.user.tag}.`,
+        components: []
+      }).catch(error => {
+        console.error("Payment message edit error:", error);
+      });
+
+      return;
+    }
+
+    // APPROVE PAYMENT
+    if (!rconReady()) {
+      return interaction.editReply(
+        "RCON is not configured. No rank was assigned."
+      );
+    }
+
+    // Claim payment to prevent duplicate approvals.
+    const { data: claimed, error: claimError } =
       await supabase
         .from("aetheris_payments")
         .update({
-          status: "rejected",
-          reviewed_by: interaction.user.id,
-          reviewed_at: new Date().toISOString()
+          status: "processing"
         })
         .eq("id", paymentId)
         .eq("status", "pending")
         .select("id");
 
     if (
-      updateError ||
-      !updated ||
-      updated.length === 0
+      claimError ||
+      !claimed ||
+      claimed.length === 0
     ) {
-      console.error(
-        "Payment rejection update error:",
-        updateError
-      );
+      console.error("Payment claim error:", claimError);
 
-      return interaction.reply({
-        content: "Could not update payment status.",
-        ephemeral: true
-      });
+      return interaction.editReply(
+        "This payment is already being reviewed or has been processed."
+      );
     }
 
-    await interaction.update({
-      content: `Payment rejected by ${interaction.user.tag}.`,
-      components: []
-    });
-
-    return;
-  }
-
-  if (!rconReady()) {
-    return interaction.reply({
-      content: "RCON is not configured. No rank was assigned.",
-      ephemeral: true
-    });
-  }
-
-  await interaction.deferReply({ ephemeral: true });
-
-  // Claim payment to prevent duplicate approvals.
-  const { data: claimed, error: claimError } =
-    await supabase
-      .from("aetheris_payments")
-      .update({
-        status: "processing"
-      })
-      .eq("id", paymentId)
-      .eq("status", "pending")
-      .select("id");
-
-  if (
-    claimError ||
-    !claimed ||
-    claimed.length === 0
-  ) {
-    return interaction.editReply(
-      "This payment is already being reviewed or has been processed."
-    );
-  }
-
-  try {
+    // Assign and verify LuckPerms rank.
     const result = await runLuckPerms(
       payment.ign,
       payment.rank,
       payment.edition
     );
 
+    if (!result || !result.success) {
+      throw new Error("LuckPerms rank assignment was not verified.");
+    }
+
+    // Update payment only after successful verification.
     const { data: updated, error: updateError } =
       await supabase
         .from("aetheris_payments")
@@ -1670,45 +1671,56 @@ async function handlePaymentDecision(
       !updated ||
       updated.length === 0
     ) {
-      console.error(
-        "Payment approval DB update error:",
-        updateError
-      );
+      console.error("Payment approval DB error:", updateError);
 
       return interaction.editReply(
-        "The rank assignment was attempted, but the database update failed. Check the player's LuckPerms group and payment record manually. Do not approve again yet."
+        "Rank assignment was verified, but the payment database update failed. Check the payment record manually."
       );
     }
 
     await interaction.editReply(
-      `Payment approved. Verified ${payment.rank} group for ${result.target} (${payment.edition}).`
+      `Payment approved! Verified ${payment.rank} rank for ${result.target} (${payment.edition}).`
     );
 
     await interaction.message.edit({
       content: `Payment approved by ${interaction.user.tag}.`,
       components: []
+    }).catch(error => {
+      console.error("Payment message edit error:", error);
     });
 
-  } catch (error) {
-    console.error(
-      "Payment approval error:",
-      error
+    console.log(
+      `Payment approved: ${paymentId} | ${payment.ign} | ${payment.rank}`
     );
 
-    // Keep processing status to avoid accidental duplicate assignment.
+  } catch (error) {
+    console.error("Payment approval error:", error);
+
+    // Keep processing status if assignment could not be verified.
     await supabase
       .from("aetheris_payments")
       .update({
         rcon_response: `Verification error: ${String(error.message || error)}`
       })
       .eq("id", paymentId)
-      .eq("status", "processing");
+      .eq("status", "processing")
+      .then(({ error: dbError }) => {
+        if (dbError) {
+          console.error("Payment error recording failed:", dbError);
+        }
+      })
+      .catch(dbError => {
+        console.error("Payment error recording failed:", dbError);
+      });
 
     await interaction.editReply(
-      "Rank assignment could not be verified. Payment is marked as processing. Check LuckPerms manually before attempting another assignment."
-    );
+      "Rank assignment could not be verified. Payment remains processing. Check LuckPerms manually before retrying."
+    ).catch(replyError => {
+      console.error("Discord reply error:", replyError);
+    });
   }
 }
+
 
 // ==================================================
 // HELPER APPROVAL / REJECTION

@@ -1,98 +1,45 @@
-<!doctype html>
+
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#100b1c">
-  <title>Aetheris SMP | Helper Application & Rank Store</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aetheris SMP</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/">AETHERIS <span>SMP</span></a>
-    <span class="tag">STAFF RECRUITMENT</span>
+  <header class="navbar">
+    <a class="logo" href="/">AETHERIS</a>
+    <span class="server-label">SMP NETWORK</span>
   </header>
-  <main class="wrap">
-    <section class="hero">
-      <p class="eyebrow">JOIN THE TEAM</p>
-      <h1>HELPER <span>APPLICATION</span></h1>
-      <p class="intro">Help us build a welcoming, fair, and enjoyable community for every player.</p>
-    </section>
-    <section class="panel">
-      <h2>Requirements</h2>
-      <ul class="requirements">
-        <li>Must be at least 14 years old.</li>
-        <li>Must be active in the server and Discord.</li>
-        <li>Must be respectful, patient, and responsible.</li>
-        <li>Must know and follow all Aetheris server rules.</li>
-        <li>Must communicate clearly in English or Filipino.</li>
-        <li>Must not have a serious history of rule violations or staff abuse.</li>
-      </ul>
-      <h2>Responsibilities</h2>
-      <ul class="requirements">
-        <li>Assist players and answer server questions.</li>
-        <li>Help keep chat friendly and remind players of the rules.</li>
-        <li>Review concerns calmly and report serious issues to higher staff.</li>
-        <li>Report bugs, exploits, and suspicious activity.</li>
-        <li>Never abuse permissions or give friends special treatment.</li>
-      </ul>
-      <p class="notice">Submitting an application does not guarantee acceptance. Applications are reviewed by the Aetheris Management Team. Selected applicants may be invited to an interview or trial period.</p>
-    </section>
-    <section class="panel" id="discord-login-panel">
-      <h2>Discord Verification</h2>
-      <p class="muted">Log in with Discord before completing your application or submitting a rank payment.</p>
-      <p id="login-status" class="status" role="status" aria-live="polite">Checking Discord login...</p>
-      <a id="discord-login" class="button" href="/auth/discord">LOGIN WITH DISCORD</a>
-      <button id="discord-logout" type="button" hidden>LOG OUT</button>
-    </section>
 
-    <section class="panel" id="rank-store">
-      <h2>Aetheris Rank Store</h2>
-      <p class="muted">Choose a rank, enter your Minecraft username and GCash reference number. Staff will manually verify your payment before assigning the rank.</p>
-      <form id="payment-form">
-        <label>Rank
-          <select name="rank" required>
-            <option value="">Select a rank</option>
-            <option value="Vortex">Vortex — ₱350</option>
-            <option value="Nimbus">Nimbus — ₱300</option>
-            <option value="Solstice">Solstice — ₱250</option>
-            <option value="Testing">Testing — ₱1 (test only)</option>
-          </select>
-        </label>
-        <label>Minecraft Java Username<input name="ign" maxlength="16" minlength="3" pattern="[A-Za-z0-9_]{3,16}" required placeholder="YourMinecraftIGN"></label>
-        <label>GCash Reference Number<input name="reference" maxlength="100" minlength="5" required autocomplete="off" placeholder="Enter reference number"></label>
-        <button id="payment-submit" type="submit">SUBMIT PAYMENT</button>
-        <p id="payment-status" class="status" role="status" aria-live="polite"></p>
-      </form>
-      <p class="notice">Do not submit until you have completed the payment. Submitting this form does not automatically verify GCash. Never share your GCash MPIN or OTP.</p>
-    </section>
+  <main class="hero">
+    <div class="hero-content">
+      <span class="eyebrow">WELCOME TO AETHERIS</span>
+      <h1>Choose your <span>destination.</span></h1>
+      <p>Welcome to Aetheris SMP. Select where you want to continue.</p>
 
-    <form id="application" class="panel" hidden>
-      <h2>Application Form</h2>
-      <p class="muted">Please answer honestly. All fields are required.</p>
-      <div class="grid">
-        <label>In-Game Name<input name="ign" maxlength="32" required></label>
-        <label>Age<input name="age" type="number" min="14" max="99" required></label>
-        <label>Timezone<input name="timezone" required placeholder="e.g. GMT+8"></label>
-        <label>Country<input name="country" required></label>
+      <div class="choice-grid">
+        <a class="choice-card" href="/application">
+          <div class="choice-icon">✦</div>
+          <h2>Helper Application</h2>
+          <p>Apply to become a member of the Aetheris staff team.</p>
+          <span class="card-link">Go to Application →</span>
+        </a>
+
+        <a class="choice-card" href="/store">
+          <div class="choice-icon">◆</div>
+          <h2>Rank Store</h2>
+          <p>Explore available ranks and submit your purchase details.</p>
+          <span class="card-link">Visit Rank Store →</span>
+        </a>
       </div>
-      <div class="questions">
-        <label>1. How long have you been playing on Aetheris SMP?<textarea name="q1" required></textarea></label>
-        <label>2. How many hours can you dedicate to the server daily?<textarea name="q2" required></textarea></label>
-        <label>3. Why do you want to become a Helper?<textarea name="q3" required></textarea></label>
-        <label>4. What would you do if two players were arguing in chat?<textarea name="q4" required></textarea></label>
-        <label>5. What would you do if your friend broke a server rule?<textarea name="q5" required></textarea></label>
-        <label>6. How would you handle a player reporting a hacker?<textarea name="q6" required></textarea></label>
-        <label>7. Do you have any previous staff experience?<textarea name="q7" required></textarea></label>
-        <label>8. What qualities make you suitable for this position?<textarea name="q8" required></textarea></label>
-        <label>9. Are you willing to follow all staff rules and instructions?<textarea name="q9" required></textarea></label>
-        <label>10. Why should we choose you over other applicants?<textarea name="q10" required></textarea></label>
-      </div>
-      <button id="submit" type="submit">SUBMIT APPLICATION</button>
-      <p id="status" class="status" role="status" aria-live="polite"></p>
-    </form>
-    <footer>AETHERIS SMP · STAFF APPLICATIONS</footer>
+    </div>
   </main>
-  <script src="/script.js"></script>
+
+  <footer>
+    AETHERIS SMP © 2026 · All rights reserved.
+  </footer>
 </body>
 </html>
+

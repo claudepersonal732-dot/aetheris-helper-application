@@ -353,7 +353,7 @@ function getLuckPermsUsername(ign, edition) {
   const username = String(ign || "").trim();
   const cleanEdition = String(edition || "").trim();
 
-  if (cleanEdition === "Bedrock") {
+  if (cleanEdition.toLowerCase() === "bedrock") {
     return username.startsWith(".")
       ? username
       : `.${username}`;

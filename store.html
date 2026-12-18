@@ -1,0 +1,121 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rank Store | Aetheris SMP</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/script.js" defer></script>
+</head>
+<body>
+  <header class="navbar">
+    <a class="logo" href="/">AETHERIS</a>
+    <a class="back-link" href="/">← Home</a>
+  </header>
+
+  <main class="page-container">
+    <section class="page-heading">
+      <span class="eyebrow">AETHERIS OFFICIAL STORE</span>
+      <h1>Rank <span>Store</span></h1>
+      <p>Choose your rank and submit your payment details for staff verification.</p>
+    </section>
+
+    <section class="panel" id="store-login-panel">
+      <h2>Discord Login Required</h2>
+      <p>Login with Discord before accessing the Rank Store.</p>
+      <a class="button primary" href="/auth/discord?next=/store">
+        Login with Discord
+      </a>
+    </section>
+
+    <section class="panel hidden" id="store-panel">
+      <div class="account-bar">
+        <div>
+          <span class="muted">Logged in as</span>
+          <strong id="store-user">Discord User</strong>
+        </div>
+        <button class="button secondary small" id="logout-button" type="button">Logout</button>
+      </div>
+
+      <h2>Available Ranks</h2>
+
+      <div class="rank-grid">
+        <div class="rank-card">
+          <span class="rank-symbol">✦</span>
+          <h3>Vortex</h3>
+          <strong>₱350</strong>
+        </div>
+        <div class="rank-card">
+          <span class="rank-symbol">✧</span>
+          <h3>Nimbus</h3>
+          <strong>₱300</strong>
+        </div>
+        <div class="rank-card">
+          <span class="rank-symbol">◆</span>
+          <h3>Solstice</h3>
+          <strong>₱250</strong>
+        </div>
+        <div class="rank-card">
+          <span class="rank-symbol">◇</span>
+          <h3>Testing</h3>
+          <strong>₱1</strong>
+        </div>
+      </div>
+
+      <div class="payment-info">
+        <h2>GCash Payment</h2>
+        <p>Send your payment using the details below. Verify the recipient before sending.</p>
+
+        <div class="gcash-detail">
+          <span>GCash Number</span>
+          <strong id="gcash-number">Loading...</strong>
+        </div>
+        <div class="gcash-detail">
+          <span>Account Name</span>
+          <strong id="gcash-name">Loading...</strong>
+        </div>
+        <p class="muted small-text">
+          Never share your GCash MPIN or OTP. Only upload a payment receipt after completing a legitimate purchase.
+        </p>
+      </div>
+
+      <h2>Submit Purchase Details</h2>
+
+      <form id="payment-form" enctype="multipart/form-data">
+        <label>Select Rank</label>
+        <select name="rank" id="rank-select" required>
+          <option value="">Choose a rank</option>
+          <option value="Vortex">Vortex — ₱350</option>
+          <option value="Nimbus">Nimbus — ₱300</option>
+          <option value="Solstice">Solstice — ₱250</option>
+          <option value="Testing">Testing — ₱1</option>
+        </select>
+
+        <label>Minecraft Username</label>
+        <input name="ign" placeholder="Your Minecraft IGN" required>
+
+        <label>GCash Reference Number</label>
+        <input name="reference" placeholder="Enter reference number" required>
+
+        <label>Payment Screenshot</label>
+        <input
+          name="receipt"
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          required
+        >
+        <p class="muted small-text">PNG, JPG or WEBP. Maximum 5 MB.</p>
+
+        <button class="button primary full" type="submit" id="payment-submit">
+          Submit Purchase
+        </button>
+
+        <p class="status-message" id="payment-status"></p>
+      </form>
+    </section>
+  </main>
+
+  <footer>AETHERIS SMP © 2026</footer>
+</body>
+</html>

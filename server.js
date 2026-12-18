@@ -1,1670 +1,493 @@
 
-require("dotenv").config();
+const form = document.getElementById("application");
+const button = document.getElementById("submit");
+const statusText = document.getElementById("status");
 
-const express = require("express");
-const session = require("express-session");
-const crypto = require("crypto");
-const path = require("path");
-const multer = require("multer");
+const loginStatus = document.getElementById("login-status");
+const loginButton = document.getElementById("discord-login");
+const logoutButton = document.getElementById("discord-logout");
 
-const { Rcon } = require("rcon-client");
-const { createClient } = require("@supabase/supabase-js");
-
-const {
-  Client,
-  GatewayIntentBits,
-  EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  AttachmentBuilder,
-  PermissionsBitField
-} = require("discord.js");
-
-const app = express();
-const PORT = process.env.PORT || 10000;
-
-// ==================================================
-// CONFIGURATION
-// ==================================================
-
-const RANKS = {
+const RANK_PRICES = {
   Vortex: 350,
   Nimbus: 300,
   Solstice: 250
 };
 
-const requiredEnv = [
-  "DISCORD_BOT_TOKEN",
-  "DISCORD_GUILD_ID",
-  "DISCORD_HELPER_ROLE_ID",
-  "DISCORD_APPLICATION_CHANNEL_ID",
-  "DISCORD_PAYMENT_CHANNEL_ID",
-  "DISCORD_CLIENT_ID",
-  "DISCORD_CLIENT_SECRET",
-  "DISCORD_REDIRECT_URI",
-  "SESSION_SECRET",
-  "SUPABASE_URL",
-  "SUPABASE_SERVICE_ROLE_KEY"
-];
-
-const missingEnv = requiredEnv.filter(name => !process.env[name]);
-
-if (missingEnv.length) {
-  console.error("Missing environment variables:", missingEnv.join(", "));
-}
-
-if (!process.env.DISCOUNT_CODE_CHANNEL_ID) {
-  console.warn("DISCOUNT_CODE_CHANNEL_ID is not configured. Discount code listener is disabled.");
-}
-
-const supabaseReady = Boolean(
-  process.env.SUPABASE_URL &&
-  process.env.SUPABASE_SERVICE_ROLE_KEY
-);
-
-const paymentsConfigured = Boolean(
-  supabaseReady &&
-  process.env.DISCORD_PAYMENT_CHANNEL_ID &&
-  process.env.GCASH_NUMBER &&
-  process.env.GCASH_ACCOUNT_NAME
-);
-
-const rconConfigured = Boolean(
-  process.env.RCON_HOST &&
-  process.env.RCON_PORT &&
-  process.env.RCON_PASSWORD
-);
-
-const supabase = supabaseReady
-  ? createClient(
-      process.env.SUPABASE_URL,
-      process.env.SUPABASE_SERVICE_ROLE_KEY
-    )
-  : null;
-
-// ==================================================
-// DISCORD BOT
-// ==================================================
-
-const bot = new Client({
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMembers,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent
+const RANK_PERKS = {
+  Vortex: [
+    "/craft",
+    "/echest",
+    "/hat",
+    "/nickname",
+    "/grindstone",
+    "/smithingtable",
+    "/tpauto",
+    "/cartographytable",
+    "/anvil",
+    "/fly any world",
+    "/repair",
+    "/stonecutter",
+    "Weekly Vortex Key"
+  ],
+  Nimbus: [
+    "/craft",
+    "/hat",
+    "/nickname",
+    "/anvil",
+    "/repair",
+    "/fly",
+    "/fly any world",
+    "/enderchest",
+    "/grindstone",
+    "/stonecutter",
+    "Weekly Nimbus Key"
+  ],
+  Solstice: [
+    "/craft",
+    "/hat",
+    "/fly",
+    "/nickname",
+    "/fly any world",
+    "/echest",
+    "/grindstone",
+    "/anvil",
+    "Weekly Solstice Key"
   ]
-});
+};
 
-let botReady = false;
+let appliedDiscount = null;
 
-bot.once("ready", () => {
-  botReady = true;
-  console.log(`Discord bot logged in as ${bot.user.tag}`);
-});
-
-bot.on("error", error => {
-  console.error("Discord bot error:", error);
-});
-
-bot.on("shardError", error => {
-  console.error("Discord shard error:", error);
-});
-
-// ==================================================
-// DISCOUNT CODE LISTENER
-//
-// Accepted format:
-//
-// DISCOUNT CODE
-// CODE: 25%
-// EXPIRATION: DEC 25, 2026
-//
-// Custom code format:
-//
-// DISCOUNT CODE
-// CODE: AETHERIS25
-// DISCOUNT: 25%
-// EXPIRATION: DEC 25, 2026
-// ==================================================
-
-function parseDiscountMessage(content) {
-  const codeMatch = content.match(/^CODE:\s*(.+)$/im);
-  const expirationMatch = content.match(/^EXPIRATION:\s*(.+)$/im);
-  const discountMatch = content.match(/^DISCOUNT:\s*(\d{1,2})%$/im);
-
-  if (!codeMatch || !expirationMatch) {
-    return null;
-  }
-
-  const code = codeMatch[1].trim().toUpperCase();
-  const expirationText = expirationMatch[1].trim();
-
-  let discountPercent = null;
-
-  // Example: CODE: 25%
-  const percentCodeMatch = code.match(/^(\d{1,2})%$/);
-
-  if (percentCodeMatch) {
-    discountPercent = Number(percentCodeMatch[1]);
-  } else if (discountMatch) {
-    discountPercent = Number(discountMatch[1]);
-  }
-
-  if (
-    !/^[A-Z0-9_-]{2,30}%?$/.test(code) &&
-    !/^\d{1,2}%$/.test(code)
-  ) {
-    return null;
-  }
-
-  if (
-    !Number.isInteger(discountPercent) ||
-    discountPercent < 1 ||
-    discountPercent > 90
-  ) {
-    return null;
-  }
-
-  // Require an explicit year to avoid ambiguous expiration dates.
-  const expirationDate = new Date(expirationText);
-
-  if (
-    Number.isNaN(expirationDate.getTime()) ||
-    !/\b20\d{2}\b/.test(expirationText)
-  ) {
-    return null;
-  }
-
-  // Expiration is valid through the end of the stated date.
-  expirationDate.setUTCHours(23, 59, 59, 999);
-
-  if (expirationDate.getTime() <= Date.now()) {
-    return null;
-  }
-
-  return {
-    code,
-    discountPercent,
-    expiresAt: expirationDate.toISOString()
-  };
+function formatPHP(amount) {
+  return new Intl.NumberFormat("en-PH", {
+    style: "currency",
+    currency: "PHP",
+    maximumFractionDigits: 2
+  }).format(Number(amount) || 0);
 }
 
-bot.on("messageCreate", async message => {
-  try {
-    if (message.author.bot) return;
+async function apiRequest(url, options = {}) {
+  const response = await fetch(url, {
+    credentials: "include",
+    ...options
+  });
 
-    if (!process.env.DISCOUNT_CODE_CHANNEL_ID) return;
+  const data = await response.json().catch(() => ({}));
 
-    if (message.channelId !== process.env.DISCOUNT_CODE_CHANNEL_ID) {
-      return;
-    }
+  if (!response.ok || data.ok === false) {
+    throw new Error(data.error || data.message || "Request failed.");
+  }
 
-    if (!supabaseReady) return;
+  return data;
+}
 
-    const parsed = parseDiscountMessage(message.content);
+/* DISCORD LOGIN */
 
-    if (!parsed) {
-      console.log("Discount message ignored: invalid format.");
-      return;
-    }
+if (loginButton) {
+  loginButton.addEventListener("click", () => {
+    const next = window.location.pathname;
+    window.location.href =
+      `/auth/discord?next=${encodeURIComponent(next)}`;
+  });
+}
 
-    const { error } = await supabase
-      .from("aetheris_discount_codes")
-      .upsert({
-        code: parsed.code,
-        discount_percent: parsed.discountPercent,
-        expires_at: parsed.expiresAt,
-        active: true,
-        created_by: message.author.id
-      }, {
-        onConflict: "code"
+if (logoutButton) {
+  logoutButton.addEventListener("click", async () => {
+    try {
+      await apiRequest("/auth/logout", {
+        method: "POST"
       });
 
-    if (error) {
-      console.error("Discount code save error:", error);
-
-      await message.reply(
-        "Could not save this discount code. Please check the database configuration."
-      );
-
-      return;
+      window.location.reload();
+    } catch (error) {
+      alert(error.message);
     }
-
-    console.log(
-      `Discount code saved: ${parsed.code} (${parsed.discountPercent}%)`
-    );
-
-    await message.reply(
-      `Discount code **${parsed.code}** activated successfully!\n` +
-      `Discount: **${parsed.discountPercent}%**\n` +
-      `Expires: **${parsed.expiresAt}**`
-    );
-
-  } catch (error) {
-    console.error("Discount listener error:", error);
-  }
-});
-
-// ==================================================
-// EXPRESS AND SESSION
-// ==================================================
-
-app.set("trust proxy", 1);
-
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({ extended: true }));
-
-app.use(session({
-  name: "aetheris.sid",
-  secret: process.env.SESSION_SECRET || "development-only-change-this",
-  resave: false,
-  saveUninitialized: false,
-  proxy: true,
-  cookie: {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: 24 * 60 * 60 * 1000
-  }
-}));
-
-// ==================================================
-// WEBSITE PAGES
-// ==================================================
-
-app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "index.html"));
-});
-
-app.get("/application", (req, res) => {
-  res.sendFile(path.join(__dirname, "application.html"));
-});
-
-app.get("/store", (req, res) => {
-  res.sendFile(path.join(__dirname, "store.html"));
-});
-
-app.get("/style.css", (req, res) => {
-  res.sendFile(path.join(__dirname, "style.css"));
-});
-
-app.get("/script.js", (req, res) => {
-  res.sendFile(path.join(__dirname, "script.js"));
-});
-
-// ==================================================
-// HELPERS
-// ==================================================
-
-function isLoggedIn(req) {
-  return Boolean(req.session && req.session.user);
-}
-
-function requireLogin(req, res, next) {
-  if (!isLoggedIn(req)) {
-    return res.status(401).json({
-      ok: false,
-      error: "Please login with Discord first."
-    });
-  }
-
-  next();
-}
-
-function safeNextPage(value) {
-  const allowed = ["/", "/application", "/store"];
-  return allowed.includes(value) ? value : "/";
-}
-
-function paymentsReady() {
-  return paymentsConfigured && botReady && supabaseReady;
-}
-
-function rconReady() {
-  return rconConfigured;
-}
-
-function validateMinecraftIgn(ign, edition) {
-  if (edition === "Java") {
-    return /^[A-Za-z0-9_]{1,16}$/.test(ign);
-  }
-
-  if (edition === "Bedrock") {
-    return /^[A-Za-z0-9._]{1,16}$/.test(ign);
-  }
-
-  return false;
-}
-
-function getLuckPermsUsername(ign, edition) {
-  if (edition === "Bedrock" && !ign.startsWith("_")) {
-    return `_${ign}`;
-  }
-
-  return ign;
-}
-
-function getDiscordOAuthUrl(state) {
-  const params = new URLSearchParams({
-    client_id: process.env.DISCORD_CLIENT_ID,
-    redirect_uri: process.env.DISCORD_REDIRECT_URI,
-    response_type: "code",
-    scope: "identify",
-    state
   });
-
-  return `https://discord.com/oauth2/authorize?${params.toString()}`;
 }
 
-function normalizeCode(code) {
-  return String(code || "").trim().toUpperCase();
-}
-
-function calculateDiscount(amount, percent) {
-  const discountAmount = Math.round(amount * percent) / 100;
-  const finalAmount = Math.max(0, amount - discountAmount);
-
-  return {
-    originalAmount: amount,
-    discountPercent: percent,
-    discountAmount: Number(discountAmount.toFixed(2)),
-    finalAmount: Number(finalAmount.toFixed(2))
-  };
-}
-
-async function getValidDiscount(code) {
-  const cleanCode = normalizeCode(code);
-
-  if (!cleanCode) {
-    return {
-      valid: true,
-      code: null,
-      discountPercent: 0
-    };
-  }
-
-  const { data, error } = await supabase
-    .from("aetheris_discount_codes")
-    .select("code, discount_percent, expires_at, active")
-    .eq("code", cleanCode)
-    .eq("active", true)
-    .maybeSingle();
-
-  if (error) {
-    console.error("Discount lookup error:", error);
-    throw new Error("Could not verify discount code.");
-  }
-
-  if (!data) {
-    return {
-      valid: false,
-      error: "Invalid or inactive discount code."
-    };
-  }
-
-  if (new Date(data.expires_at).getTime() <= Date.now()) {
-    return {
-      valid: false,
-      error: "This discount code has expired."
-    };
-  }
-
-  const percent = Number(data.discount_percent);
-
-  if (
-    !Number.isFinite(percent) ||
-    percent < 1 ||
-    percent > 90
-  ) {
-    return {
-      valid: false,
-      error: "This discount code is invalid."
-    };
-  }
-
-  return {
-    valid: true,
-    code: data.code,
-    discountPercent: percent
-  };
-}
-
-function getDiscordAvatar(userId, avatarHash) {
-  if (avatarHash) {
-    const extension = avatarHash.startsWith("a_") ? "gif" : "png";
-
-    return `https://cdn.discordapp.com/avatars/${userId}/${avatarHash}.${extension}?size=128`;
-  }
-
-  const defaultAvatar = Number((BigInt(userId) >> 22n) % 6n);
-
-  return `https://cdn.discordapp.com/embed/avatars/${defaultAvatar}.png`;
-}
-
-// ==================================================
-// DISCORD LOGIN
-// ==================================================
-
-app.get("/auth/discord", (req, res) => {
-  if (
-    !process.env.DISCORD_CLIENT_ID ||
-    !process.env.DISCORD_REDIRECT_URI
-  ) {
-    return res.status(500).send("Discord OAuth is not configured.");
-  }
-
-  const state = crypto.randomBytes(24).toString("hex");
-
-  req.session.oauthState = state;
-  req.session.loginRedirect = safeNextPage(req.query.next);
-
-  req.session.save(error => {
-    if (error) {
-      console.error("OAuth session save error:", error);
-      return res.status(500).send("Could not start Discord login.");
-    }
-
-    res.redirect(getDiscordOAuthUrl(state));
-  });
-});
-
-app.get("/auth/discord/callback", async (req, res) => {
+async function refreshLoginStatus() {
   try {
-    const { code, state, error } = req.query;
+    const data = await apiRequest("/auth/status");
 
-    if (error) {
-      return res.status(400).send("Discord authorization was cancelled.");
+    if (data.loggedIn) {
+      if (loginStatus) {
+        loginStatus.textContent =
+          `Logged in as ${data.user.username}`;
+      }
+
+      if (loginButton) loginButton.style.display = "none";
+      if (logoutButton) logoutButton.style.display = "inline-block";
+    } else {
+      if (loginStatus) {
+        loginStatus.textContent = "Not logged in";
+      }
+
+      if (loginButton) loginButton.style.display = "inline-block";
+      if (logoutButton) logoutButton.style.display = "none";
+    }
+  } catch {
+    if (loginStatus) {
+      loginStatus.textContent = "Unable to check login status";
+    }
+  }
+}
+
+/* HELPER APPLICATION */
+
+if (form) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Submitting...";
     }
 
-    if (!code || !state || !req.session.oauthState) {
-      return res.status(400).send("Invalid Discord login request.");
+    if (statusText) {
+      statusText.textContent = "Submitting your application...";
     }
 
-    const receivedState = String(state);
-    const expectedState = String(req.session.oauthState);
+    try {
+      const formData = new FormData(form);
 
-    const validState =
-      receivedState.length === expectedState.length &&
-      crypto.timingSafeEqual(
-        Buffer.from(receivedState),
-        Buffer.from(expectedState)
-      );
-
-    if (!validState) {
-      return res.status(403).send("Invalid OAuth state. Please try again.");
-    }
-
-    const redirectTo = safeNextPage(req.session.loginRedirect);
-
-    const tokenResponse = await fetch(
-      "https://discord.com/api/oauth2/token",
-      {
+      const data = await apiRequest("/api/application", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded"
-        },
-        body: new URLSearchParams({
-          client_id: process.env.DISCORD_CLIENT_ID,
-          client_secret: process.env.DISCORD_CLIENT_SECRET,
-          grant_type: "authorization_code",
-          code: String(code),
-          redirect_uri: process.env.DISCORD_REDIRECT_URI
-        })
-      }
-    );
+        body: formData
+      });
 
-    const tokenData = await tokenResponse.json();
-
-    if (!tokenResponse.ok || !tokenData.access_token) {
-      console.error("Discord token exchange failed:", tokenData);
-      return res.status(401).send("Discord login failed. Please try again.");
-    }
-
-    const userResponse = await fetch(
-      "https://discord.com/api/users/@me",
-      {
-        headers: {
-          Authorization: `Bearer ${tokenData.access_token}`
-        }
-      }
-    );
-
-    const discordUser = await userResponse.json();
-
-    if (!userResponse.ok || !discordUser.id) {
-      console.error("Discord user request failed:", discordUser);
-      return res.status(401).send("Could not retrieve your Discord account.");
-    }
-
-    req.session.regenerate(sessionError => {
-      if (sessionError) {
-        console.error("Session regeneration error:", sessionError);
-        return res.status(500).send("Could not create login session.");
+      if (statusText) {
+        statusText.textContent =
+          data.message || "Application submitted successfully!";
       }
 
-      req.session.user = {
-        id: discordUser.id,
-        username: discordUser.global_name || discordUser.username,
-        avatar: discordUser.avatar || null
-      };
-
-      req.session.save(saveError => {
-        if (saveError) {
-          console.error("Session save error:", saveError);
-          return res.status(500).send("Could not save login session.");
-        }
-
-        console.log(
-          `Discord login successful: ${discordUser.username} (${discordUser.id})`
-        );
-
-        res.redirect(redirectTo);
-      });
-    });
-
-  } catch (error) {
-    console.error("Discord OAuth callback error:", error);
-    res.status(500).send("Discord login error. Please try again.");
-  }
-});
-
-// ==================================================
-// CURRENT USER
-// ==================================================
-
-app.get("/api/me", (req, res) => {
-  if (!isLoggedIn(req)) {
-    return res.json({
-      loggedIn: false,
-      user: null
-    });
-  }
-
-  res.json({
-    loggedIn: true,
-    user: req.session.user
-  });
-});
-
-// ==================================================
-// LOGOUT
-// ==================================================
-
-app.post("/auth/logout", (req, res) => {
-  req.session.destroy(error => {
-    if (error) {
-      console.error("Logout error:", error);
-
-      return res.status(500).json({
-        ok: false,
-        error: "Could not logout."
-      });
+      form.reset();
+    } catch (error) {
+      if (statusText) {
+        statusText.textContent = error.message;
+      }
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = "Submit Application";
+      }
     }
-
-    res.clearCookie("aetheris.sid", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/"
-    });
-
-    res.json({ ok: true });
   });
-});
+}
 
-// ==================================================
-// STORE CONFIGURATION
-// ==================================================
+/* STORE ELEMENTS */
 
-app.get("/api/store-config", requireLogin, (req, res) => {
-  if (!paymentsConfigured) {
-    return res.status(503).json({
-      ok: false,
-      error: "Store is currently unavailable."
-    });
+const rankSelect = document.getElementById("rank");
+const rankPerks = document.getElementById("rank-perks");
+
+const discountInput = document.getElementById("discount-code");
+const applyDiscountButton = document.getElementById("apply-discount");
+const discountStatus = document.getElementById("discount-status");
+
+const originalPriceElement = document.getElementById("original-price");
+const discountAmountElement = document.getElementById("discount-amount");
+const finalPriceElement = document.getElementById("final-price");
+
+const paymentForm = document.getElementById("payment-form");
+const paymentStatus = document.getElementById("payment-status");
+
+/* RANK DISPLAY */
+
+function getSelectedRank() {
+  return rankSelect ? rankSelect.value : "";
+}
+
+function updateRankDisplay() {
+  const rank = getSelectedRank();
+  const price = RANK_PRICES[rank];
+
+  appliedDiscount = null;
+
+  if (discountStatus) {
+    discountStatus.textContent = "";
   }
 
-  res.json({
-    ok: true,
-    gcashNumber: process.env.GCASH_NUMBER,
-    gcashAccountName: process.env.GCASH_ACCOUNT_NAME,
-    ranks: RANKS
-  });
-});
+  if (discountInput) {
+    discountInput.value = "";
+  }
 
-// ==================================================
-// DISCOUNT VALIDATION
-// ==================================================
+  if (rankPerks) {
+    rankPerks.innerHTML = "";
 
-app.post("/api/discount/validate", requireLogin, async (req, res) => {
-  try {
-    if (!supabaseReady) {
-      return res.status(503).json({
-        ok: false,
-        error: "Discount system is unavailable."
+    if (RANK_PERKS[rank]) {
+      const heading = document.createElement("h3");
+      heading.textContent = `${rank} Perks`;
+
+      const list = document.createElement("ul");
+
+      RANK_PERKS[rank].forEach((perk) => {
+        const item = document.createElement("li");
+        item.textContent = perk;
+        list.appendChild(item);
       });
+
+      rankPerks.append(heading, list);
     }
+  }
 
-    const rank = String(req.body.rank || "").trim();
-    const code = normalizeCode(req.body.code);
+  updatePriceDisplay(price || 0, 0);
+}
 
-    if (!Object.prototype.hasOwnProperty.call(RANKS, rank)) {
-      return res.status(400).json({
-        ok: false,
-        error: "Invalid rank selected."
-      });
+function updatePriceDisplay(original, discountPercent) {
+  const discount = original * (discountPercent / 100);
+  const finalPrice = original - discount;
+
+  if (originalPriceElement) {
+    originalPriceElement.textContent = formatPHP(original);
+  }
+
+  if (discountAmountElement) {
+    discountAmountElement.textContent = `-${formatPHP(discount)}`;
+  }
+
+  if (finalPriceElement) {
+    finalPriceElement.textContent = formatPHP(finalPrice);
+  }
+}
+
+if (rankSelect) {
+  rankSelect.addEventListener("change", updateRankDisplay);
+}
+
+/* DISCOUNT CODE */
+
+if (applyDiscountButton) {
+  applyDiscountButton.addEventListener("click", async () => {
+    const code = discountInput?.value.trim();
+    const rank = getSelectedRank();
+
+    if (!rank || !RANK_PRICES[rank]) {
+      if (discountStatus) {
+        discountStatus.textContent = "Please select a rank first.";
+      }
+      return;
     }
 
     if (!code) {
-      return res.status(400).json({
-        ok: false,
-        error: "Please enter a discount code."
-      });
-    }
-
-    const discount = await getValidDiscount(code);
-
-    if (!discount.valid) {
-      return res.status(400).json({
-        ok: false,
-        error: discount.error
-      });
-    }
-
-    const calculation = calculateDiscount(
-      RANKS[rank],
-      discount.discountPercent
-    );
-
-    res.json({
-      ok: true,
-      code: discount.code,
-      ...calculation
-    });
-
-  } catch (error) {
-    console.error("Discount validation error:", error);
-
-    res.status(500).json({
-      ok: false,
-      error: "Could not validate discount code."
-    });
-  }
-});
-
-// ==================================================
-// TOP CUSTOMERS
-// ==================================================
-
-app.get("/api/leaderboard", async (req, res) => {
-  try {
-    if (!supabaseReady) {
-      return res.json({ ok: true, customers: [] });
-    }
-
-    const { data, error } = await supabase
-      .from("aetheris_payments")
-      .select("discord_id, discord_username, discord_avatar, amount")
-      .eq("status", "approved")
-      .limit(1000);
-
-    if (error) {
-      console.error("Leaderboard query error:", error);
-      throw error;
-    }
-
-    const customers = new Map();
-
-    for (const payment of data || []) {
-      if (!payment.discord_id) continue;
-
-      const id = String(payment.discord_id);
-
-      if (!customers.has(id)) {
-        customers.set(id, {
-          id,
-          username: payment.discord_username || "Aetheris Player",
-          avatar: getDiscordAvatar(id, payment.discord_avatar),
-          totalSpent: 0
-        });
+      if (discountStatus) {
+        discountStatus.textContent = "Enter a discount code.";
       }
-
-      const customer = customers.get(id);
-
-      customer.totalSpent += Number(payment.amount || 0);
-
-      if (payment.discord_avatar) {
-        customer.avatar = getDiscordAvatar(id, payment.discord_avatar);
-      }
-    }
-
-    const result = [...customers.values()]
-      .sort((a, b) => b.totalSpent - a.totalSpent)
-      .slice(0, 3)
-      .map((customer, index) => ({
-        position: index + 1,
-        username: customer.username,
-        avatar: customer.avatar,
-        totalSpent: Number(customer.totalSpent.toFixed(2))
-      }));
-
-    res.json({
-      ok: true,
-      customers: result
-    });
-
-  } catch (error) {
-    console.error("Leaderboard error:", error);
-
-    res.status(500).json({
-      ok: false,
-      error: "Could not load Top Customers."
-    });
-  }
-});
-
-// ==================================================
-// RECENT PAYMENTS
-// ==================================================
-
-app.get("/api/recent-payments", async (req, res) => {
-  try {
-    if (!supabaseReady) {
-      return res.json({ ok: true, payments: [] });
-    }
-
-    const { data, error } = await supabase
-      .from("aetheris_payments")
-      .select("discord_id, discord_username, discord_avatar, rank, created_at")
-      .eq("status", "approved")
-      .order("created_at", { ascending: false })
-      .limit(10);
-
-    if (error) {
-      console.error("Recent payments query error:", error);
-      throw error;
-    }
-
-    const payments = (data || []).map(payment => ({
-      username: payment.discord_username || "Aetheris Player",
-      avatar: payment.discord_id
-        ? getDiscordAvatar(payment.discord_id, payment.discord_avatar)
-        : null,
-      rank: payment.rank,
-      createdAt: payment.created_at
-    }));
-
-    res.json({
-      ok: true,
-      payments
-    });
-
-  } catch (error) {
-    console.error("Recent payments error:", error);
-
-    res.status(500).json({
-      ok: false,
-      error: "Could not load Recent Payments."
-    });
-  }
-});
-
-// ==================================================
-// RECEIPT UPLOAD
-// ==================================================
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 5 * 1024 * 1024,
-    files: 1
-  },
-  fileFilter: (req, file, callback) => {
-    const allowed = [
-      "image/png",
-      "image/jpeg",
-      "image/webp"
-    ];
-
-    if (!allowed.includes(file.mimetype)) {
-      return callback(
-        new Error("Only PNG, JPG and WEBP images are allowed.")
-      );
-    }
-
-    callback(null, true);
-  }
-});
-
-// ==================================================
-// HELPER APPLICATION SUBMISSION
-// ==================================================
-
-app.post("/api/apply", requireLogin, async (req, res) => {
-  try {
-    if (!botReady) {
-      return res.status(503).json({
-        ok: false,
-        error: "Discord bot is not ready."
-      });
-    }
-
-    const fields = [
-      "ign",
-      "edition",
-      "age",
-      "timezone",
-      "country",
-      "q1", "q2", "q3", "q4", "q5",
-      "q6", "q7", "q8", "q9", "q10"
-    ];
-
-    for (const field of fields) {
-      if (!String(req.body[field] || "").trim()) {
-        return res.status(400).json({
-          ok: false,
-          error: `Please complete the ${field} field.`
-        });
-      }
-    }
-
-    const cleanIgn = String(req.body.ign).trim();
-    const edition = String(req.body.edition).trim();
-
-    if (!["Java", "Bedrock"].includes(edition)) {
-      return res.status(400).json({
-        ok: false,
-        error: "Please select Java or Bedrock Edition."
-      });
-    }
-
-    if (!validateMinecraftIgn(cleanIgn, edition)) {
-      return res.status(400).json({
-        ok: false,
-        error: "Invalid Minecraft username for the selected edition."
-      });
-    }
-
-    const channel = await bot.channels.fetch(
-      process.env.DISCORD_APPLICATION_CHANNEL_ID
-    );
-
-    if (!channel || !channel.isTextBased()) {
-      throw new Error("Application channel not found.");
-    }
-
-    const user = req.session.user;
-
-    const embed = new EmbedBuilder()
-      .setColor(0x9b65ff)
-      .setTitle("New Helper Application")
-      .setDescription(`Applicant: <@${user.id}>`)
-      .addFields(
-        {
-          name: "Discord",
-          value: `${user.username} (${user.id})`
-        },
-        {
-          name: "Minecraft IGN",
-          value: cleanIgn,
-          inline: true
-        },
-        {
-          name: "Minecraft Edition",
-          value: edition,
-          inline: true
-        },
-        {
-          name: "Age",
-          value: String(req.body.age).slice(0, 1024),
-          inline: true
-        },
-        {
-          name: "Timezone",
-          value: String(req.body.timezone).slice(0, 1024),
-          inline: true
-        },
-        {
-          name: "Country",
-          value: String(req.body.country).slice(0, 1024),
-          inline: true
-        },
-        {
-          name: "1. Why do you want to become a Helper?",
-          value: String(req.body.q1).slice(0, 1024)
-        },
-        {
-          name: "2. What makes you suitable?",
-          value: String(req.body.q2).slice(0, 1024)
-        },
-        {
-          name: "3. Previous staff experience?",
-          value: String(req.body.q3).slice(0, 1024)
-        },
-        {
-          name: "4. How would you handle a rule-breaker?",
-          value: String(req.body.q4).slice(0, 1024)
-        },
-        {
-          name: "5. How would you handle an argument?",
-          value: String(req.body.q5).slice(0, 1024)
-        },
-        {
-          name: "6. What if a player reports a bug?",
-          value: String(req.body.q6).slice(0, 1024)
-        },
-        {
-          name: "7. How active can you be?",
-          value: String(req.body.q7).slice(0, 1024)
-        },
-        {
-          name: "8. What if another staff member breaks a rule?",
-          value: String(req.body.q8).slice(0, 1024)
-        },
-        {
-          name: "9. How would you help a new player?",
-          value: String(req.body.q9).slice(0, 1024)
-        },
-        {
-          name: "10. Anything else?",
-          value: String(req.body.q10).slice(0, 1024)
-        }
-      )
-      .setTimestamp();
-
-    const buttons = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`aetheris_approve:${user.id}`)
-        .setLabel("Approve")
-        .setStyle(ButtonStyle.Success),
-
-      new ButtonBuilder()
-        .setCustomId(`aetheris_reject:${user.id}`)
-        .setLabel("Reject")
-        .setStyle(ButtonStyle.Danger)
-    );
-
-    await channel.send({
-      embeds: [embed],
-      components: [buttons]
-    });
-
-    res.json({
-      ok: true,
-      message: "Application submitted successfully."
-    });
-
-  } catch (error) {
-    console.error("Application submission error:", error);
-
-    res.status(500).json({
-      ok: false,
-      error: "Could not submit application. Please try again."
-    });
-  }
-});
-
-// ==================================================
-// RANK STORE PAYMENT SUBMISSION
-// ==================================================
-
-app.post(
-  "/api/payments",
-  requireLogin,
-  upload.single("receipt"),
-  async (req, res) => {
-    let insertedPayment = null;
-
-    try {
-      if (!paymentsReady()) {
-        return res.status(503).json({
-          ok: false,
-          error: "Payment system is currently unavailable."
-        });
-      }
-
-      const {
-        rank,
-        ign,
-        reference,
-        edition
-      } = req.body;
-
-      const discountCode = normalizeCode(req.body.discount_code);
-
-      if (!Object.prototype.hasOwnProperty.call(RANKS, rank)) {
-        return res.status(400).json({
-          ok: false,
-          error: "Invalid rank selected."
-        });
-      }
-
-      if (!ign || !reference || !req.file) {
-        return res.status(400).json({
-          ok: false,
-          error: "Please complete all payment fields and upload your receipt."
-        });
-      }
-
-      const cleanIgn = String(ign).trim();
-      const cleanReference = String(reference).trim();
-      const cleanEdition = String(edition || "").trim();
-
-      if (!["Java", "Bedrock"].includes(cleanEdition)) {
-        return res.status(400).json({
-          ok: false,
-          error: "Please select Java or Bedrock Edition."
-        });
-      }
-
-      if (!validateMinecraftIgn(cleanIgn, cleanEdition)) {
-        return res.status(400).json({
-          ok: false,
-          error: "Invalid Minecraft username for the selected edition."
-        });
-      }
-
-      if (cleanReference.length > 100) {
-        return res.status(400).json({
-          ok: false,
-          error: "Invalid reference number."
-        });
-      }
-
-      // Always calculate the price on the server.
-      let discountPercent = 0;
-      let savedCode = null;
-
-      if (discountCode) {
-        const discount = await getValidDiscount(discountCode);
-
-        if (!discount.valid) {
-          return res.status(400).json({
-            ok: false,
-            error: discount.error
-          });
-        }
-
-        discountPercent = discount.discountPercent;
-        savedCode = discount.code;
-      }
-
-      const calculation = calculateDiscount(
-        RANKS[rank],
-        discountPercent
-      );
-
-      const user = req.session.user;
-
-      const { data, error } = await supabase
-        .from("aetheris_payments")
-        .insert({
-          discord_id: user.id,
-          discord_username: user.username,
-          discord_avatar: user.avatar,
-          ign: cleanIgn,
-          edition: cleanEdition,
-          rank,
-          amount: calculation.finalAmount,
-          original_amount: calculation.originalAmount,
-          discount_code: savedCode,
-          discount_percent: calculation.discountPercent,
-          reference: cleanReference,
-          status: "pending"
-        })
-        .select()
-        .single();
-
-      if (error) {
-        if (error.code === "23505") {
-          return res.status(409).json({
-            ok: false,
-            error: "This reference number has already been submitted."
-          });
-        }
-
-        console.error("Supabase payment insert error:", error);
-        throw new Error("Could not save payment record.");
-      }
-
-      insertedPayment = data;
-
-      const channel = await bot.channels.fetch(
-        process.env.DISCORD_PAYMENT_CHANNEL_ID
-      );
-
-      if (!channel || !channel.isTextBased()) {
-        throw new Error("Payment review channel not found.");
-      }
-
-      const extension = {
-        "image/png": "png",
-        "image/jpeg": "jpg",
-        "image/webp": "webp"
-      }[req.file.mimetype];
-
-      const filename = `receipt-${data.id}.${extension}`;
-
-      const attachment = new AttachmentBuilder(
-        req.file.buffer,
-        { name: filename }
-      );
-
-      const embed = new EmbedBuilder()
-        .setColor(0xf0b232)
-        .setTitle("New Rank Payment")
-        .setDescription("A new payment is waiting for staff verification.")
-        .addFields(
-          {
-            name: "Player",
-            value: `<@${user.id}>`,
-            inline: true
-          },
-          {
-            name: "Minecraft IGN",
-            value: cleanIgn,
-            inline: true
-          },
-          {
-            name: "Minecraft Edition",
-            value: cleanEdition,
-            inline: true
-          },
-          {
-            name: "Rank",
-            value: rank,
-            inline: true
-          },
-          {
-            name: "Original Amount",
-            value: `₱${calculation.originalAmount.toFixed(2)}`,
-            inline: true
-          },
-          {
-            name: "Discount",
-            value: savedCode
-              ? `${savedCode} (${calculation.discountPercent}%)`
-              : "None",
-            inline: true
-          },
-          {
-            name: "Final Amount",
-            value: `₱${calculation.finalAmount.toFixed(2)}`,
-            inline: true
-          },
-          {
-            name: "Reference Number",
-            value: cleanReference
-          },
-          {
-            name: "Status",
-            value: "Pending staff verification"
-          }
-        )
-        .setImage(`attachment://${filename}`)
-        .setTimestamp();
-
-      const buttons = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`aetheris_payment_approve:${data.id}`)
-          .setLabel("Approve")
-          .setStyle(ButtonStyle.Success),
-
-        new ButtonBuilder()
-          .setCustomId(`aetheris_payment_reject:${data.id}`)
-          .setLabel("Reject")
-          .setStyle(ButtonStyle.Danger)
-      );
-
-      const message = await channel.send({
-        embeds: [embed],
-        files: [attachment],
-        components: [buttons]
-      });
-
-      const { error: updateError } = await supabase
-        .from("aetheris_payments")
-        .update({
-          discord_message_id: message.id
-        })
-        .eq("id", data.id);
-
-      if (updateError) {
-        console.error("Payment message ID update error:", updateError);
-      }
-
-      console.log(`Payment submitted successfully: ${data.id}`);
-
-      res.json({
-        ok: true,
-        message: "Payment submitted. Please wait for staff verification."
-      });
-
-    } catch (error) {
-      console.error("Payment submission error:", error);
-
-      if (insertedPayment && supabase) {
-        try {
-          await supabase
-            .from("aetheris_payments")
-            .delete()
-            .eq("id", insertedPayment.id)
-            .eq("status", "pending");
-        } catch (deleteError) {
-          console.error("Payment cleanup error:", deleteError);
-        }
-      }
-
-      res.status(500).json({
-        ok: false,
-        error: "Could not submit payment. Please check with staff before trying again."
-      });
-    }
-  }
-);
-
-// ==================================================
-// LUCKPERMS / RCON
-// ==================================================
-
-async function runLuckPerms(ign, rank, edition) {
-  if (!rconReady()) {
-    throw new Error("RCON is not configured.");
-  }
-
-  if (!validateMinecraftIgn(ign, edition)) {
-    throw new Error("Invalid Minecraft username or edition.");
-  }
-
-  const validRanks = [
-    ...Object.keys(RANKS),
-    "helper"
-  ];
-
-  if (!validRanks.includes(rank)) {
-    throw new Error("Invalid rank.");
-  }
-
-  const target = getLuckPermsUsername(ign, edition);
-
-  const rcon = await Rcon.connect({
-    host: process.env.RCON_HOST,
-    port: Number(process.env.RCON_PORT),
-    password: process.env.RCON_PASSWORD
-  });
-
-  try {
-    const result = await rcon.send(
-      `lp user ${target} parent set ${rank.toLowerCase()}`
-    );
-
-    console.log(`LuckPerms result for ${target}:`, result);
-
-    return result;
-
-  } finally {
-    await rcon.end();
-  }
-}
-
-// ==================================================
-// STAFF PERMISSIONS
-// ==================================================
-
-function canReview(interaction) {
-  const permissions = interaction.memberPermissions;
-
-  return Boolean(
-    permissions &&
-    (
-      permissions.has(PermissionsBitField.Flags.Administrator) ||
-      permissions.has(PermissionsBitField.Flags.ManageRoles)
-    )
-  );
-}
-
-// ==================================================
-// PAYMENT APPROVAL / REJECTION
-// ==================================================
-
-async function handlePaymentDecision(interaction, action, paymentId) {
-  if (!canReview(interaction)) {
-    return interaction.reply({
-      content: "You do not have permission to review payments.",
-      ephemeral: true
-    });
-  }
-
-  const { data: payment, error } = await supabase
-    .from("aetheris_payments")
-    .select("*")
-    .eq("id", paymentId)
-    .maybeSingle();
-
-  if (error || !payment) {
-    console.error("Payment lookup error:", error);
-
-    return interaction.reply({
-      content: "Payment record not found.",
-      ephemeral: true
-    });
-  }
-
-  if (payment.status !== "pending") {
-    return interaction.reply({
-      content: `This payment has already been reviewed. Status: ${payment.status}`,
-      ephemeral: true
-    });
-  }
-
-  if (action === "reject") {
-    const { data: updated, error: updateError } = await supabase
-      .from("aetheris_payments")
-      .update({
-        status: "rejected",
-        reviewed_by: interaction.user.id,
-        reviewed_at: new Date().toISOString()
-      })
-      .eq("id", paymentId)
-      .eq("status", "pending")
-      .select("id");
-
-    if (updateError || !updated || updated.length === 0) {
-      console.error("Payment rejection update error:", updateError);
-
-      return interaction.reply({
-        content: "Could not update payment status.",
-        ephemeral: true
-      });
-    }
-
-    await interaction.update({
-      content: `Payment rejected by ${interaction.user.tag}.`,
-      components: []
-    });
-
-    return;
-  }
-
-  if (!rconReady()) {
-    return interaction.reply({
-      content: "RCON is not configured. No rank was assigned.",
-      ephemeral: true
-    });
-  }
-
-  // Staff must manually verify the payment before approving.
-  await interaction.deferReply({ ephemeral: true });
-
-  try {
-    const { data: claimed, error: claimError } = await supabase
-      .from("aetheris_payments")
-      .update({ status: "processing" })
-      .eq("id", paymentId)
-      .eq("status", "pending")
-      .select("id");
-
-    if (claimError || !claimed || claimed.length === 0) {
-      return interaction.editReply(
-        "This payment is already being reviewed or has been processed."
-      );
-    }
-
-    try {
-      const result = await runLuckPerms(
-        payment.ign,
-        payment.rank,
-        payment.edition
-      );
-
-      const { data: updated, error: updateError } = await supabase
-        .from("aetheris_payments")
-        .update({
-          status: "approved",
-          reviewed_by: interaction.user.id,
-          reviewed_at: new Date().toISOString(),
-          rcon_response: String(result || "Rank command sent.")
-        })
-        .eq("id", paymentId)
-        .eq("status", "processing")
-        .select("id");
-
-      if (updateError || !updated || updated.length === 0) {
-        console.error("Payment approval DB update error:", updateError);
-
-        return interaction.editReply(
-          "The rank command was sent, but the database update failed. Check the player's rank and payment record before retrying."
-        );
-      }
-
-      await interaction.editReply(
-        `Payment approved. ${payment.rank} rank command sent to ${getLuckPermsUsername(payment.ign, payment.edition)} (${payment.edition}).`
-      );
-
-      await interaction.message.edit({
-        content: `Payment approved by ${interaction.user.tag}.`,
-        components: []
-      });
-
-    } catch (error) {
-      await supabase
-        .from("aetheris_payments")
-        .update({ status: "pending" })
-        .eq("id", paymentId)
-        .eq("status", "processing");
-
-      throw error;
-    }
-
-  } catch (error) {
-    console.error("Payment approval error:", error);
-
-    await interaction.editReply(
-      "Could not complete rank assignment. Check RCON, Floodgate username prefix, LuckPerms and server console before retrying."
-    );
-  }
-}
-
-// ==================================================
-// HELPER APPROVAL / REJECTION
-// ==================================================
-
-async function handleHelperDecision(
-  interaction,
-  action,
-  discordId,
-  ign,
-  edition
-) {
-  if (!canReview(interaction)) {
-    return interaction.reply({
-      content: "You do not have permission to review applications.",
-      ephemeral: true
-    });
-  }
-
-  if (action === "reject") {
-    await interaction.update({
-      content: `Helper application rejected by ${interaction.user.tag}.`,
-      components: []
-    });
-
-    return;
-  }
-
-  await interaction.deferReply({ ephemeral: true });
-
-  try {
-    if (!ign || !["Java", "Bedrock"].includes(edition)) {
-      throw new Error("Minecraft IGN or edition is missing.");
-    }
-
-    await runLuckPerms(ign, "helper", edition);
-
-    const guild = await bot.guilds.fetch(
-      process.env.DISCORD_GUILD_ID
-    );
-
-    const member = await guild.members.fetch(discordId);
-
-    await member.roles.add(
-      process.env.DISCORD_HELPER_ROLE_ID,
-      `Helper application approved by ${interaction.user.tag}`
-    );
-
-    await interaction.editReply(
-      "Helper application approved. Minecraft Helper rank and Discord Helper role assigned."
-    );
-
-    await interaction.message.edit({
-      content:
-        `Helper application approved by ${interaction.user.tag}.\n` +
-        `Minecraft IGN: ${ign}\n` +
-        `Edition: ${edition}\n` +
-        `Minecraft Helper rank and Discord Helper role assigned to <@${discordId}>.`,
-      components: []
-    });
-
-  } catch (error) {
-    console.error("Helper approval error:", error);
-
-    await interaction.editReply(
-      "Could not complete Helper approval. Check RCON, LuckPerms, Floodgate username prefix, bot permissions and role hierarchy."
-    );
-  }
-}
-
-// ==================================================
-// DISCORD BUTTON HANDLER
-// ==================================================
-
-bot.on("interactionCreate", async interaction => {
-  if (!interaction.isButton()) return;
-
-  try {
-    const [customId, targetId] = interaction.customId.split(":");
-
-    if (
-      customId === "aetheris_payment_approve" ||
-      customId === "aetheris_payment_reject"
-    ) {
-      if (!supabaseReady) {
-        return interaction.reply({
-          content: "Payment database is unavailable.",
-          ephemeral: true
-        });
-      }
-
-      const action =
-        customId === "aetheris_payment_approve"
-          ? "approve"
-          : "reject";
-
-      await handlePaymentDecision(interaction, action, targetId);
       return;
     }
 
-    if (
-      customId === "aetheris_approve" ||
-      customId === "aetheris_reject"
-    ) {
-      const action =
-        customId === "aetheris_approve"
-          ? "approve"
-          : "reject";
+    applyDiscountButton.disabled = true;
+    applyDiscountButton.textContent = "Checking...";
 
-      const fields = interaction.message.embeds[0]?.fields || [];
+    try {
+      const data = await apiRequest("/api/discount/validate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          code,
+          rank
+        })
+      });
 
-      const ign = fields.find(
-        field => field.name === "Minecraft IGN"
-      )?.value;
+      appliedDiscount = {
+        code: data.code,
+        discountPercent: Number(data.discountPercent)
+      };
 
-      const edition = fields.find(
-        field => field.name === "Minecraft Edition"
-      )?.value;
-
-      await handleHelperDecision(
-        interaction,
-        action,
-        targetId,
-        ign,
-        edition
+      updatePriceDisplay(
+        Number(data.originalAmount),
+        Number(data.discountPercent)
       );
+
+      if (discountStatus) {
+        discountStatus.textContent =
+          `${data.discountPercent}% discount applied successfully!`;
+      }
+    } catch (error) {
+      appliedDiscount = null;
+      updatePriceDisplay(RANK_PRICES[rank], 0);
+
+      if (discountStatus) {
+        discountStatus.textContent = error.message;
+      }
+    } finally {
+      applyDiscountButton.disabled = false;
+      applyDiscountButton.textContent = "Apply";
     }
-
-  } catch (error) {
-    console.error("Discord interaction error:", error);
-
-    const reply = {
-      content: "Could not process this decision. Check bot permissions and server configuration.",
-      ephemeral: true
-    };
-
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(reply).catch(() => {});
-    } else {
-      await interaction.reply(reply).catch(() => {});
-    }
-  }
-});
-
-// ==================================================
-// MULTER ERROR HANDLER
-// ==================================================
-
-app.use((error, req, res, next) => {
-  if (error instanceof multer.MulterError) {
-    return res.status(400).json({
-      ok: false,
-      error:
-        error.code === "LIMIT_FILE_SIZE"
-          ? "Receipt must not exceed 5 MB."
-          : "Invalid file upload."
-    });
-  }
-
-  if (error) {
-    console.error("Request error:", error);
-
-    return res.status(400).json({
-      ok: false,
-      error: error.message || "Request error."
-    });
-  }
-
-  next();
-});
-
-// ==================================================
-// HEALTH CHECK
-// ==================================================
-
-app.get("/health", (req, res) => {
-  res.json({
-    ok: true,
-    botReady,
-    paymentsConfigured,
-    rconConfigured,
-    supabaseReady,
-    discountChannelConfigured: Boolean(
-      process.env.DISCOUNT_CODE_CHANNEL_ID
-    )
-  });
-});
-
-// ==================================================
-// START SERVER
-// ==================================================
-
-app.listen(PORT, () => {
-  console.log(
-    `Aetheris application website running on port ${PORT}`
-  );
-});
-
-if (process.env.DISCORD_BOT_TOKEN) {
-  bot.login(process.env.DISCORD_BOT_TOKEN).catch(error => {
-    console.error("Discord bot login failed:", error);
   });
 }
+
+/* PAYMENT SUBMISSION */
+
+if (paymentForm) {
+  paymentForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const rank = getSelectedRank();
+
+    if (!rank || !RANK_PRICES[rank]) {
+      if (paymentStatus) {
+        paymentStatus.textContent = "Please select a rank.";
+      }
+      return;
+    }
+
+    const submitButton = paymentForm.querySelector(
+      'button[type="submit"]'
+    );
+
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Submitting...";
+    }
+
+    if (paymentStatus) {
+      paymentStatus.textContent = "Submitting payment...";
+    }
+
+    try {
+      const formData = new FormData(paymentForm);
+
+      formData.set("rank", rank);
+
+      if (appliedDiscount?.code) {
+        formData.set("discount_code", appliedDiscount.code);
+      } else {
+        formData.delete("discount_code");
+      }
+
+      const data = await apiRequest("/api/payments", {
+        method: "POST",
+        body: formData
+      });
+
+      if (paymentStatus) {
+        paymentStatus.textContent =
+          data.message ||
+          "Payment submitted! Please wait for staff verification.";
+      }
+
+      paymentForm.reset();
+      appliedDiscount = null;
+      updateRankDisplay();
+    } catch (error) {
+      if (paymentStatus) {
+        paymentStatus.textContent = error.message;
+      }
+    } finally {
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = "Submit Payment";
+      }
+    }
+  });
+}
+
+/* TOP CUSTOMERS */
+
+async function loadLeaderboard() {
+  const container = document.getElementById("leaderboard");
+  if (!container) return;
+
+  container.textContent = "Loading Top Customers...";
+
+  try {
+    const data = await apiRequest("/api/leaderboard");
+
+    container.innerHTML = "";
+
+    if (!data.customers || data.customers.length === 0) {
+      container.textContent = "No customers yet.";
+      return;
+    }
+
+    data.customers.forEach((customer) => {
+      const item = document.createElement("div");
+      item.className = "leaderboard-item";
+
+      const position = document.createElement("span");
+      position.className = "leaderboard-position";
+      position.textContent = `#${customer.position}`;
+
+      const avatar = document.createElement("img");
+      avatar.className = "customer-avatar";
+      avatar.alt = "";
+      avatar.src = customer.avatar || "/default-avatar.png";
+
+      const username = document.createElement("span");
+      username.className = "customer-name";
+      username.textContent = customer.username || "Player";
+
+      const amount = document.createElement("span");
+      amount.className = "customer-amount";
+      amount.textContent = formatPHP(
+        customer.totalSpent ??
+        customer.total_spent ??
+        customer.total ??
+        customer.amount ??
+        0
+      );
+
+      item.append(position, avatar, username, amount);
+      container.appendChild(item);
+    });
+  } catch (error) {
+    container.textContent = "Unable to load Top Customers.";
+    console.error(error);
+  }
+}
+
+/* RECENT PAYMENTS */
+
+async function loadRecentPayments() {
+  const container = document.getElementById("recent-payments");
+  if (!container) return;
+
+  container.textContent = "Loading Recent Payments...";
+
+  try {
+    const data = await apiRequest("/api/recent-payments");
+
+    container.innerHTML = "";
+
+    if (!data.payments || data.payments.length === 0) {
+      container.textContent = "No recent payments yet.";
+      return;
+    }
+
+    data.payments.forEach((payment) => {
+      const item = document.createElement("div");
+      item.className = "recent-payment-item";
+
+      const avatar = document.createElement("img");
+      avatar.className = "customer-avatar";
+      avatar.alt = "";
+      avatar.src = payment.avatar || "/default-avatar.png";
+
+      const details = document.createElement("div");
+      details.className = "recent-payment-details";
+
+      const username = document.createElement("strong");
+      username.textContent = payment.username || "Player";
+
+      const rank = document.createElement("span");
+      rank.textContent = `${payment.rank || "Rank"} Rank Purchase`;
+
+      details.append(username, rank);
+      item.append(avatar, details);
+
+      container.appendChild(item);
+    });
+  } catch (error) {
+    container.textContent = "Unable to load Recent Payments.";
+    console.error(error);
+  }
+}
+
+/* INITIALIZE */
+
+document.addEventListener("DOMContentLoaded", () => {
+  refreshLoginStatus();
+  updateRankDisplay();
+  loadLeaderboard();
+  loadRecentPayments();
+});

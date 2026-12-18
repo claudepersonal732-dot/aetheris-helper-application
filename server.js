@@ -31,8 +31,7 @@ const PORT = process.env.PORT || 10000;
 const RANKS = {
   Vortex: 350,
   Nimbus: 300,
-  Solstice: 250,
-  Testing: 1
+  Solstice: 250
 };
 
 const requiredEnv = [
@@ -49,15 +48,14 @@ const requiredEnv = [
   "SUPABASE_SERVICE_ROLE_KEY"
 ];
 
-const missingEnv = requiredEnv.filter(
-  name => !process.env[name]
-);
+const missingEnv = requiredEnv.filter(name => !process.env[name]);
 
 if (missingEnv.length) {
-  console.error(
-    "Missing environment variables:",
-    missingEnv.join(", ")
-  );
+  console.error("Missing environment variables:", missingEnv.join(", "));
+}
+
+if (!process.env.DISCOUNT_CODE_CHANNEL_ID) {
+  console.warn("DISCOUNT_CODE_CHANNEL_ID is not configured. Discount code listener is disabled.");
 }
 
 const supabaseReady = Boolean(
@@ -92,7 +90,9 @@ const supabase = supabaseReady
 const bot = new Client({
   intents: [
     GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMembers
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent
   ]
 });
 
@@ -109,6 +109,141 @@ bot.on("error", error => {
 
 bot.on("shardError", error => {
   console.error("Discord shard error:", error);
+});
+
+// ==================================================
+// DISCOUNT CODE LISTENER
+//
+// Accepted format:
+//
+// DISCOUNT CODE
+// CODE: 25%
+// EXPIRATION: DEC 25, 2026
+//
+// Custom code format:
+//
+// DISCOUNT CODE
+// CODE: AETHERIS25
+// DISCOUNT: 25%
+// EXPIRATION: DEC 25, 2026
+// ==================================================
+
+function parseDiscountMessage(content) {
+  const codeMatch = content.match(/^CODE:\s*(.+)$/im);
+  const expirationMatch = content.match(/^EXPIRATION:\s*(.+)$/im);
+  const discountMatch = content.match(/^DISCOUNT:\s*(\d{1,2})%$/im);
+
+  if (!codeMatch || !expirationMatch) {
+    return null;
+  }
+
+  const code = codeMatch[1].trim().toUpperCase();
+  const expirationText = expirationMatch[1].trim();
+
+  let discountPercent = null;
+
+  // Example: CODE: 25%
+  const percentCodeMatch = code.match(/^(\d{1,2})%$/);
+
+  if (percentCodeMatch) {
+    discountPercent = Number(percentCodeMatch[1]);
+  } else if (discountMatch) {
+    discountPercent = Number(discountMatch[1]);
+  }
+
+  if (
+    !/^[A-Z0-9_-]{2,30}%?$/.test(code) &&
+    !/^\d{1,2}%$/.test(code)
+  ) {
+    return null;
+  }
+
+  if (
+    !Number.isInteger(discountPercent) ||
+    discountPercent < 1 ||
+    discountPercent > 90
+  ) {
+    return null;
+  }
+
+  // Require an explicit year to avoid ambiguous expiration dates.
+  const expirationDate = new Date(expirationText);
+
+  if (
+    Number.isNaN(expirationDate.getTime()) ||
+    !/\b20\d{2}\b/.test(expirationText)
+  ) {
+    return null;
+  }
+
+  // Expiration is valid through the end of the stated date.
+  expirationDate.setUTCHours(23, 59, 59, 999);
+
+  if (expirationDate.getTime() <= Date.now()) {
+    return null;
+  }
+
+  return {
+    code,
+    discountPercent,
+    expiresAt: expirationDate.toISOString()
+  };
+}
+
+bot.on("messageCreate", async message => {
+  try {
+    if (message.author.bot) return;
+
+    if (!process.env.DISCOUNT_CODE_CHANNEL_ID) return;
+
+    if (message.channelId !== process.env.DISCOUNT_CODE_CHANNEL_ID) {
+      return;
+    }
+
+    if (!supabaseReady) return;
+
+    const parsed = parseDiscountMessage(message.content);
+
+    if (!parsed) {
+      console.log("Discount message ignored: invalid format.");
+      return;
+    }
+
+    const { error } = await supabase
+      .from("aetheris_discount_codes")
+      .upsert({
+        code: parsed.code,
+        discount_percent: parsed.discountPercent,
+        expires_at: parsed.expiresAt,
+        active: true,
+        created_by: message.author.id
+      }, {
+        onConflict: "code"
+      });
+
+    if (error) {
+      console.error("Discount code save error:", error);
+
+      await message.reply(
+        "Could not save this discount code. Please check the database configuration."
+      );
+
+      return;
+    }
+
+    console.log(
+      `Discount code saved: ${parsed.code} (${parsed.discountPercent}%)`
+    );
+
+    await message.reply(
+      `Discount code **${parsed.code}** activated successfully!\n` +
+      `Discount: **${parsed.discountPercent}%**\n` +
+      `Expires: **${parsed.expiresAt}**`
+    );
+
+  } catch (error) {
+    console.error("Discount listener error:", error);
+  }
 });
 
 // ==================================================
@@ -190,8 +325,6 @@ function rconReady() {
   return rconConfigured;
 }
 
-// Java usernames: letters, numbers, underscore.
-// Bedrock usernames: letters, numbers, dot, underscore.
 function validateMinecraftIgn(ign, edition) {
   if (edition === "Java") {
     return /^[A-Za-z0-9_]{1,16}$/.test(ign);
@@ -204,7 +337,6 @@ function validateMinecraftIgn(ign, edition) {
   return false;
 }
 
-// This assumes your Floodgate username prefix is "_".
 function getLuckPermsUsername(ign, edition) {
   if (edition === "Bedrock" && !ign.startsWith("_")) {
     return `_${ign}`;
@@ -225,6 +357,91 @@ function getDiscordOAuthUrl(state) {
   return `https://discord.com/oauth2/authorize?${params.toString()}`;
 }
 
+function normalizeCode(code) {
+  return String(code || "").trim().toUpperCase();
+}
+
+function calculateDiscount(amount, percent) {
+  const discountAmount = Math.round(amount * percent) / 100;
+  const finalAmount = Math.max(0, amount - discountAmount);
+
+  return {
+    originalAmount: amount,
+    discountPercent: percent,
+    discountAmount: Number(discountAmount.toFixed(2)),
+    finalAmount: Number(finalAmount.toFixed(2))
+  };
+}
+
+async function getValidDiscount(code) {
+  const cleanCode = normalizeCode(code);
+
+  if (!cleanCode) {
+    return {
+      valid: true,
+      code: null,
+      discountPercent: 0
+    };
+  }
+
+  const { data, error } = await supabase
+    .from("aetheris_discount_codes")
+    .select("code, discount_percent, expires_at, active")
+    .eq("code", cleanCode)
+    .eq("active", true)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Discount lookup error:", error);
+    throw new Error("Could not verify discount code.");
+  }
+
+  if (!data) {
+    return {
+      valid: false,
+      error: "Invalid or inactive discount code."
+    };
+  }
+
+  if (new Date(data.expires_at).getTime() <= Date.now()) {
+    return {
+      valid: false,
+      error: "This discount code has expired."
+    };
+  }
+
+  const percent = Number(data.discount_percent);
+
+  if (
+    !Number.isFinite(percent) ||
+    percent < 1 ||
+    percent > 90
+  ) {
+    return {
+      valid: false,
+      error: "This discount code is invalid."
+    };
+  }
+
+  return {
+    valid: true,
+    code: data.code,
+    discountPercent: percent
+  };
+}
+
+function getDiscordAvatar(userId, avatarHash) {
+  if (avatarHash) {
+    const extension = avatarHash.startsWith("a_") ? "gif" : "png";
+
+    return `https://cdn.discordapp.com/avatars/${userId}/${avatarHash}.${extension}?size=128`;
+  }
+
+  const defaultAvatar = Number((BigInt(userId) >> 22n) % 6n);
+
+  return `https://cdn.discordapp.com/embed/avatars/${defaultAvatar}.png`;
+}
+
 // ==================================================
 // DISCORD LOGIN
 // ==================================================
@@ -234,9 +451,7 @@ app.get("/auth/discord", (req, res) => {
     !process.env.DISCORD_CLIENT_ID ||
     !process.env.DISCORD_REDIRECT_URI
   ) {
-    return res.status(500).send(
-      "Discord OAuth is not configured."
-    );
+    return res.status(500).send("Discord OAuth is not configured.");
   }
 
   const state = crypto.randomBytes(24).toString("hex");
@@ -247,9 +462,7 @@ app.get("/auth/discord", (req, res) => {
   req.session.save(error => {
     if (error) {
       console.error("OAuth session save error:", error);
-      return res.status(500).send(
-        "Could not start Discord login."
-      );
+      return res.status(500).send("Could not start Discord login.");
     }
 
     res.redirect(getDiscordOAuthUrl(state));
@@ -261,15 +474,11 @@ app.get("/auth/discord/callback", async (req, res) => {
     const { code, state, error } = req.query;
 
     if (error) {
-      return res.status(400).send(
-        "Discord authorization was cancelled."
-      );
+      return res.status(400).send("Discord authorization was cancelled.");
     }
 
     if (!code || !state || !req.session.oauthState) {
-      return res.status(400).send(
-        "Invalid Discord login request."
-      );
+      return res.status(400).send("Invalid Discord login request.");
     }
 
     const receivedState = String(state);
@@ -283,14 +492,10 @@ app.get("/auth/discord/callback", async (req, res) => {
       );
 
     if (!validState) {
-      return res.status(403).send(
-        "Invalid OAuth state. Please try again."
-      );
+      return res.status(403).send("Invalid OAuth state. Please try again.");
     }
 
-    const redirectTo = safeNextPage(
-      req.session.loginRedirect
-    );
+    const redirectTo = safeNextPage(req.session.loginRedirect);
 
     const tokenResponse = await fetch(
       "https://discord.com/api/oauth2/token",
@@ -313,10 +518,7 @@ app.get("/auth/discord/callback", async (req, res) => {
 
     if (!tokenResponse.ok || !tokenData.access_token) {
       console.error("Discord token exchange failed:", tokenData);
-
-      return res.status(401).send(
-        "Discord login failed. Please try again."
-      );
+      return res.status(401).send("Discord login failed. Please try again.");
     }
 
     const userResponse = await fetch(
@@ -332,36 +534,25 @@ app.get("/auth/discord/callback", async (req, res) => {
 
     if (!userResponse.ok || !discordUser.id) {
       console.error("Discord user request failed:", discordUser);
-
-      return res.status(401).send(
-        "Could not retrieve your Discord account."
-      );
+      return res.status(401).send("Could not retrieve your Discord account.");
     }
 
     req.session.regenerate(sessionError => {
       if (sessionError) {
         console.error("Session regeneration error:", sessionError);
-
-        return res.status(500).send(
-          "Could not create login session."
-        );
+        return res.status(500).send("Could not create login session.");
       }
 
       req.session.user = {
         id: discordUser.id,
-        username:
-          discordUser.global_name ||
-          discordUser.username,
+        username: discordUser.global_name || discordUser.username,
         avatar: discordUser.avatar || null
       };
 
       req.session.save(saveError => {
         if (saveError) {
           console.error("Session save error:", saveError);
-
-          return res.status(500).send(
-            "Could not save login session."
-          );
+          return res.status(500).send("Could not save login session.");
         }
 
         console.log(
@@ -374,10 +565,7 @@ app.get("/auth/discord/callback", async (req, res) => {
 
   } catch (error) {
     console.error("Discord OAuth callback error:", error);
-
-    res.status(500).send(
-      "Discord login error. Please try again."
-    );
+    res.status(500).send("Discord login error. Please try again.");
   }
 });
 
@@ -443,6 +631,183 @@ app.get("/api/store-config", requireLogin, (req, res) => {
     gcashAccountName: process.env.GCASH_ACCOUNT_NAME,
     ranks: RANKS
   });
+});
+
+// ==================================================
+// DISCOUNT VALIDATION
+// ==================================================
+
+app.post("/api/discount/validate", requireLogin, async (req, res) => {
+  try {
+    if (!supabaseReady) {
+      return res.status(503).json({
+        ok: false,
+        error: "Discount system is unavailable."
+      });
+    }
+
+    const rank = String(req.body.rank || "").trim();
+    const code = normalizeCode(req.body.code);
+
+    if (!Object.prototype.hasOwnProperty.call(RANKS, rank)) {
+      return res.status(400).json({
+        ok: false,
+        error: "Invalid rank selected."
+      });
+    }
+
+    if (!code) {
+      return res.status(400).json({
+        ok: false,
+        error: "Please enter a discount code."
+      });
+    }
+
+    const discount = await getValidDiscount(code);
+
+    if (!discount.valid) {
+      return res.status(400).json({
+        ok: false,
+        error: discount.error
+      });
+    }
+
+    const calculation = calculateDiscount(
+      RANKS[rank],
+      discount.discountPercent
+    );
+
+    res.json({
+      ok: true,
+      code: discount.code,
+      ...calculation
+    });
+
+  } catch (error) {
+    console.error("Discount validation error:", error);
+
+    res.status(500).json({
+      ok: false,
+      error: "Could not validate discount code."
+    });
+  }
+});
+
+// ==================================================
+// TOP CUSTOMERS
+// ==================================================
+
+app.get("/api/leaderboard", async (req, res) => {
+  try {
+    if (!supabaseReady) {
+      return res.json({ ok: true, customers: [] });
+    }
+
+    const { data, error } = await supabase
+      .from("aetheris_payments")
+      .select("discord_id, discord_username, discord_avatar, amount")
+      .eq("status", "approved")
+      .limit(1000);
+
+    if (error) {
+      console.error("Leaderboard query error:", error);
+      throw error;
+    }
+
+    const customers = new Map();
+
+    for (const payment of data || []) {
+      if (!payment.discord_id) continue;
+
+      const id = String(payment.discord_id);
+
+      if (!customers.has(id)) {
+        customers.set(id, {
+          id,
+          username: payment.discord_username || "Aetheris Player",
+          avatar: getDiscordAvatar(id, payment.discord_avatar),
+          totalSpent: 0
+        });
+      }
+
+      const customer = customers.get(id);
+
+      customer.totalSpent += Number(payment.amount || 0);
+
+      if (payment.discord_avatar) {
+        customer.avatar = getDiscordAvatar(id, payment.discord_avatar);
+      }
+    }
+
+    const result = [...customers.values()]
+      .sort((a, b) => b.totalSpent - a.totalSpent)
+      .slice(0, 3)
+      .map((customer, index) => ({
+        position: index + 1,
+        username: customer.username,
+        avatar: customer.avatar,
+        totalSpent: Number(customer.totalSpent.toFixed(2))
+      }));
+
+    res.json({
+      ok: true,
+      customers: result
+    });
+
+  } catch (error) {
+    console.error("Leaderboard error:", error);
+
+    res.status(500).json({
+      ok: false,
+      error: "Could not load Top Customers."
+    });
+  }
+});
+
+// ==================================================
+// RECENT PAYMENTS
+// ==================================================
+
+app.get("/api/recent-payments", async (req, res) => {
+  try {
+    if (!supabaseReady) {
+      return res.json({ ok: true, payments: [] });
+    }
+
+    const { data, error } = await supabase
+      .from("aetheris_payments")
+      .select("discord_id, discord_username, discord_avatar, rank, created_at")
+      .eq("status", "approved")
+      .order("created_at", { ascending: false })
+      .limit(10);
+
+    if (error) {
+      console.error("Recent payments query error:", error);
+      throw error;
+    }
+
+    const payments = (data || []).map(payment => ({
+      username: payment.discord_username || "Aetheris Player",
+      avatar: payment.discord_id
+        ? getDiscordAvatar(payment.discord_id, payment.discord_avatar)
+        : null,
+      rank: payment.rank,
+      createdAt: payment.created_at
+    }));
+
+    res.json({
+      ok: true,
+      payments
+    });
+
+  } catch (error) {
+    console.error("Recent payments error:", error);
+
+    res.status(500).json({
+      ok: false,
+      error: "Could not load Recent Payments."
+    });
+  }
 });
 
 // ==================================================
@@ -666,10 +1031,9 @@ app.post(
         edition
       } = req.body;
 
-      if (
-        !rank ||
-        !Object.prototype.hasOwnProperty.call(RANKS, rank)
-      ) {
+      const discountCode = normalizeCode(req.body.discount_code);
+
+      if (!Object.prototype.hasOwnProperty.call(RANKS, rank)) {
         return res.status(400).json({
           ok: false,
           error: "Invalid rank selected."
@@ -708,6 +1072,29 @@ app.post(
         });
       }
 
+      // Always calculate the price on the server.
+      let discountPercent = 0;
+      let savedCode = null;
+
+      if (discountCode) {
+        const discount = await getValidDiscount(discountCode);
+
+        if (!discount.valid) {
+          return res.status(400).json({
+            ok: false,
+            error: discount.error
+          });
+        }
+
+        discountPercent = discount.discountPercent;
+        savedCode = discount.code;
+      }
+
+      const calculation = calculateDiscount(
+        RANKS[rank],
+        discountPercent
+      );
+
       const user = req.session.user;
 
       const { data, error } = await supabase
@@ -715,10 +1102,14 @@ app.post(
         .insert({
           discord_id: user.id,
           discord_username: user.username,
+          discord_avatar: user.avatar,
           ign: cleanIgn,
           edition: cleanEdition,
           rank,
-          amount: RANKS[rank],
+          amount: calculation.finalAmount,
+          original_amount: calculation.originalAmount,
+          discount_code: savedCode,
+          discount_percent: calculation.discountPercent,
           reference: cleanReference,
           status: "pending"
         })
@@ -763,9 +1154,7 @@ app.post(
       const embed = new EmbedBuilder()
         .setColor(0xf0b232)
         .setTitle("New Rank Payment")
-        .setDescription(
-          "A new payment is waiting for staff verification."
-        )
+        .setDescription("A new payment is waiting for staff verification.")
         .addFields(
           {
             name: "Player",
@@ -788,8 +1177,20 @@ app.post(
             inline: true
           },
           {
-            name: "Amount",
-            value: `₱${RANKS[rank]}`,
+            name: "Original Amount",
+            value: `₱${calculation.originalAmount.toFixed(2)}`,
+            inline: true
+          },
+          {
+            name: "Discount",
+            value: savedCode
+              ? `${savedCode} (${calculation.discountPercent}%)`
+              : "None",
+            inline: true
+          },
+          {
+            name: "Final Amount",
+            value: `₱${calculation.finalAmount.toFixed(2)}`,
             inline: true
           },
           {
@@ -927,11 +1328,7 @@ function canReview(interaction) {
 // PAYMENT APPROVAL / REJECTION
 // ==================================================
 
-async function handlePaymentDecision(
-  interaction,
-  action,
-  paymentId
-) {
+async function handlePaymentDecision(interaction, action, paymentId) {
   if (!canReview(interaction)) {
     return interaction.reply({
       content: "You do not have permission to review payments.",
@@ -997,11 +1394,10 @@ async function handlePaymentDecision(
     });
   }
 
-  // Verify payment manually in GCash before clicking Approve.
+  // Staff must manually verify the payment before approving.
   await interaction.deferReply({ ephemeral: true });
 
   try {
-    // Claim the pending record to prevent two staff approvals at once.
     const { data: claimed, error: claimError } = await supabase
       .from("aetheris_payments")
       .update({ status: "processing" })
@@ -1052,7 +1448,6 @@ async function handlePaymentDecision(
       });
 
     } catch (error) {
-      // Return to pending if RCON fails so staff can investigate.
       await supabase
         .from("aetheris_payments")
         .update({ status: "pending" })
@@ -1105,10 +1500,8 @@ async function handleHelperDecision(
       throw new Error("Minecraft IGN or edition is missing.");
     }
 
-    // Assign Minecraft Helper rank.
     await runLuckPerms(ign, "helper", edition);
 
-    // Assign Discord Helper role.
     const guild = await bot.guilds.fetch(
       process.env.DISCORD_GUILD_ID
     );
@@ -1121,7 +1514,7 @@ async function handleHelperDecision(
     );
 
     await interaction.editReply(
-      `Helper application approved. Minecraft Helper rank and Discord Helper role assigned.`
+      "Helper application approved. Minecraft Helper rank and Discord Helper role assigned."
     );
 
     await interaction.message.edit({
@@ -1150,8 +1543,7 @@ bot.on("interactionCreate", async interaction => {
   if (!interaction.isButton()) return;
 
   try {
-    const [customId, targetId] =
-      interaction.customId.split(":");
+    const [customId, targetId] = interaction.customId.split(":");
 
     if (
       customId === "aetheris_payment_approve" ||
@@ -1169,12 +1561,7 @@ bot.on("interactionCreate", async interaction => {
           ? "approve"
           : "reject";
 
-      await handlePaymentDecision(
-        interaction,
-        action,
-        targetId
-      );
-
+      await handlePaymentDecision(interaction, action, targetId);
       return;
     }
 
@@ -1187,8 +1574,7 @@ bot.on("interactionCreate", async interaction => {
           ? "approve"
           : "reject";
 
-      const fields =
-        interaction.message.embeds[0]?.fields || [];
+      const fields = interaction.message.embeds[0]?.fields || [];
 
       const ign = fields.find(
         field => field.name === "Minecraft IGN"
@@ -1260,7 +1646,10 @@ app.get("/health", (req, res) => {
     botReady,
     paymentsConfigured,
     rconConfigured,
-    supabaseReady
+    supabaseReady,
+    discountChannelConfigured: Boolean(
+      process.env.DISCOUNT_CODE_CHANNEL_ID
+    )
   });
 });
 

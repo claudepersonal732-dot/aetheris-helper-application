@@ -1,4 +1,9 @@
-require("dotenv").config();
+// Load .env if dotenv is installed (Render env variables work without it)
+try {
+  require("dotenv").config();
+} catch (error) {
+  // dotenv not installed - using environment variables from the host
+}
 
 const express = require("express");
 const session = require("express-session");
@@ -22,6 +27,18 @@ const {
 
 const app = express();
 const PORT = process.env.PORT || 10000;
+
+// ==================================================
+// GLOBAL ERROR HANDLERS (prevent silent crashes)
+// ==================================================
+
+process.on("unhandledRejection", error => {
+  console.error("Unhandled rejection:", error);
+});
+
+process.on("uncaughtException", error => {
+  console.error("Uncaught exception:", error);
+});
 
 // ==================================================
 // CONFIGURATION
@@ -102,10 +119,15 @@ const bot = new Client({
 
 let botReady = false;
 
-bot.once("ready", () => {
+// Works on old discord.js ("ready") and new discord.js ("clientReady")
+function handleBotReady() {
+  if (botReady) return;
   botReady = true;
   console.log(`Discord bot logged in as ${bot.user.tag}`);
-});
+}
+
+bot.once("clientReady", handleBotReady);
+bot.once("ready", handleBotReady);
 
 bot.on("error", error => {
   console.error("Discord bot error:", error);
@@ -633,7 +655,9 @@ app.get("/auth/discord/callback", async (req, res) => {
       "Discord login error. Please try again."
     );
   }
-});// ==================================================
+});
+
+// ==================================================
 // CURRENT USER
 // ==================================================
 
@@ -1405,12 +1429,9 @@ app.post(
       });
     }
   }
-);// ==================================================
-// LUCKPERMS / RCON
+);
+
 // ==================================================
-
-
- // ==================================================
 // LUCKPERMS / RCON - JAVA + FLOODGATE UUID FIX
 // ==================================================
 
@@ -1448,7 +1469,6 @@ function floodgateIntArrayToUUID(output) {
     hex.slice(20, 32)
   ].join("-");
 }
-
 
 async function runLuckPerms(ign, rank, edition) {
   if (!rconReady()) {
@@ -1537,8 +1557,6 @@ async function runLuckPerms(ign, rank, edition) {
     await rcon.end();
   }
 }
-
-
 
 // ==================================================
 // PAYMENT APPROVAL / REJECTION
@@ -1724,34 +1742,30 @@ async function handlePaymentDecision(
   } catch (error) {
     console.error("Payment decision error:", error);
 
-    // Keep processing status if assignment could not be verified.
-    await supabase
-      .from("aetheris_payments")
-      .update({
-        rcon_response: `Verification error: ${String(error.message || error)}`
-      })
-      .eq("id", paymentId)
-      .eq("status", "processing")
-      .then(({ error: dbError }) => {
-        if (dbError) {
-          console.error("Payment error recording failed:", dbError);
-        }
-      })
-      .catch(dbError => {
-        console.error("Payment error recording failed:", dbError);
-      });
+    // Put the payment back to "pending" so staff can press Approve again.
+    try {
+      await supabase
+        .from("aetheris_payments")
+        .update({
+          status: "pending",
+          rcon_response: `Verification error: ${String(error.message || error)}`
+        })
+        .eq("id", paymentId)
+        .eq("status", "processing");
+    } catch (dbError) {
+      console.error("Payment error recording failed:", dbError);
+    }
 
     await interaction.followUp({
       content:
         `Payment could not be completed: ${String(error.message || error)}\n` +
-        "The payment may remain processing. Check LuckPerms manually before retrying.",
+        "The payment was returned to pending. Check LuckPerms before pressing Approve again.",
       ephemeral: true
     }).catch(replyError => {
       console.error("Discord follow-up error:", replyError);
     });
   }
 }
-
 
 // ==================================================
 // HELPER APPROVAL / REJECTION
@@ -1830,22 +1844,23 @@ async function handleHelperDecision(
       content:
         `Could not complete Helper approval: ${String(error.message || error)}. Check LuckPerms, Floodgate, bot permissions and role hierarchy.`,
       ephemeral: true
+    }).catch(replyError => {
+      console.error("Discord follow-up error:", replyError);
     });
   }
 }
-
 
 // ==================================================
 // DISCORD BUTTON HANDLER
 // ==================================================
 
 bot.on("interactionCreate", async interaction => {
+  if (!interaction.isButton()) return;
+
   console.log("DISCORD INTERACTION RECEIVED:", {
     customId: interaction.customId,
-    isButton: interaction.isButton(),
     user: interaction.user?.tag
   });
-  if (!interaction.isButton()) return;
 
   const [customId, targetId] =
     interaction.customId.split(":");
@@ -1942,7 +1957,6 @@ bot.on("interactionCreate", async interaction => {
     });
   }
 });
-
 
 // ==================================================
 // MULTER ERROR HANDLER

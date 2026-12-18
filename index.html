@@ -12,14 +12,12 @@
     <a class="brand" href="/">AETHERIS <span>SMP</span></a>
     <span class="tag">STAFF RECRUITMENT</span>
   </header>
-
   <main class="wrap">
     <section class="hero">
       <p class="eyebrow">JOIN THE TEAM</p>
       <h1>HELPER <span>APPLICATION</span></h1>
       <p class="intro">Help us build a welcoming, fair, and enjoyable community for every player.</p>
     </section>
-
     <section class="panel">
       <h2>Requirements</h2>
       <ul class="requirements">
@@ -40,19 +38,22 @@
       </ul>
       <p class="notice">Submitting an application does not guarantee acceptance. Applications are reviewed by the Aetheris Management Team. Selected applicants may be invited to an interview or trial period.</p>
     </section>
-
-    <form id="application" class="panel">
+    <section class="panel" id="discord-login-panel">
+      <h2>Discord Verification</h2>
+      <p class="muted">Log in with Discord before completing your application. We use your Discord account ID to identify you and assign a role if approved.</p>
+      <p id="login-status" class="status" role="status" aria-live="polite">Checking Discord login...</p>
+      <a id="discord-login" class="button" href="/auth/discord">LOGIN WITH DISCORD</a>
+      <button id="discord-logout" type="button" hidden>LOG OUT</button>
+    </section>
+    <form id="application" class="panel" hidden>
       <h2>Application Form</h2>
       <p class="muted">Please answer honestly. All fields are required.</p>
-
       <div class="grid">
         <label>In-Game Name<input name="ign" maxlength="32" required></label>
-        <label>Discord Username<input name="discord" maxlength="80" required placeholder="username"></label>
         <label>Age<input name="age" type="number" min="14" max="99" required></label>
         <label>Timezone<input name="timezone" required placeholder="e.g. GMT+8"></label>
-        <label class="full">Country<input name="country" required></label>
+        <label>Country<input name="country" required></label>
       </div>
-
       <div class="questions">
         <label>1. How long have you been playing on Aetheris SMP?<textarea name="q1" required></textarea></label>
         <label>2. How many hours can you dedicate to the server daily?<textarea name="q2" required></textarea></label>
@@ -65,7 +66,6 @@
         <label>9. Are you willing to follow all staff rules and instructions?<textarea name="q9" required></textarea></label>
         <label>10. Why should we choose you over other applicants?<textarea name="q10" required></textarea></label>
       </div>
-
       <button id="submit" type="submit">SUBMIT APPLICATION</button>
       <p id="status" class="status" role="status" aria-live="polite"></p>
     </form>

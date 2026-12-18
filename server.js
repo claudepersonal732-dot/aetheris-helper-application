@@ -44,13 +44,18 @@ const requiredEnv = [
   "DISCORD_CLIENT_ID",
   "DISCORD_CLIENT_SECRET",
   "DISCORD_REDIRECT_URI",
-  "SESSION_SECRET"
+  "SESSION_SECRET",
+  "SUPABASE_URL",
+  "SUPABASE_SERVICE_ROLE_KEY"
 ];
 
 const missingEnv = requiredEnv.filter(name => !process.env[name]);
 
 if (missingEnv.length) {
-  console.error("Missing environment variables:", missingEnv.join(", "));
+  console.error(
+    "Missing environment variables:",
+    missingEnv.join(", ")
+  );
 }
 
 const supabaseReady = Boolean(
@@ -100,9 +105,12 @@ bot.on("error", error => {
   console.error("Discord bot error:", error);
 });
 
+bot.on("shardError", error => {
+  console.error("Discord shard error:", error);
+});
+
 // --------------------------------------------------
 // EXPRESS + SESSION
-// IMPORTANT FOR RENDER HTTPS
 // --------------------------------------------------
 
 app.set("trust proxy", 1);
@@ -185,7 +193,7 @@ function safeNextPage(value) {
 }
 
 function paymentsReady() {
-  return paymentsConfigured && botReady;
+  return paymentsConfigured && botReady && supabaseReady;
 }
 
 function rconReady() {
@@ -197,9 +205,13 @@ function rconReady() {
 // --------------------------------------------------
 
 app.get("/auth/discord", (req, res) => {
-  if (!process.env.DISCORD_CLIENT_ID ||
-      !process.env.DISCORD_REDIRECT_URI) {
-    return res.status(500).send("Discord OAuth is not configured.");
+  if (
+    !process.env.DISCORD_CLIENT_ID ||
+    !process.env.DISCORD_REDIRECT_URI
+  ) {
+    return res.status(500).send(
+      "Discord OAuth is not configured."
+    );
   }
 
   const state = crypto.randomBytes(24).toString("hex");
@@ -210,7 +222,9 @@ app.get("/auth/discord", (req, res) => {
   req.session.save(error => {
     if (error) {
       console.error("OAuth session save error:", error);
-      return res.status(500).send("Could not start Discord login.");
+      return res.status(500).send(
+        "Could not start Discord login."
+      );
     }
 
     res.redirect(getDiscordOAuthUrl(state));
@@ -222,11 +236,15 @@ app.get("/auth/discord/callback", async (req, res) => {
     const { code, state, error } = req.query;
 
     if (error) {
-      return res.status(400).send("Discord authorization was cancelled.");
+      return res.status(400).send(
+        "Discord authorization was cancelled."
+      );
     }
 
     if (!code || !state || !req.session.oauthState) {
-      return res.status(400).send("Invalid Discord login request.");
+      return res.status(400).send(
+        "Invalid Discord login request."
+      );
     }
 
     const receivedState = String(state);
@@ -240,12 +258,15 @@ app.get("/auth/discord/callback", async (req, res) => {
       );
 
     if (!validState) {
-      return res.status(403).send("Invalid OAuth state. Please try again.");
+      return res.status(403).send(
+        "Invalid OAuth state. Please try again."
+      );
     }
 
-    const redirectTo = safeNextPage(req.session.loginRedirect);
+    const redirectTo = safeNextPage(
+      req.session.loginRedirect
+    );
 
-    // Exchange authorization code for access token.
     const tokenResponse = await fetch(
       "https://discord.com/api/oauth2/token",
       {
@@ -266,11 +287,16 @@ app.get("/auth/discord/callback", async (req, res) => {
     const tokenData = await tokenResponse.json();
 
     if (!tokenResponse.ok || !tokenData.access_token) {
-      console.error("Discord token exchange failed:", tokenData);
-      return res.status(401).send("Discord login failed. Please try again.");
+      console.error(
+        "Discord token exchange failed:",
+        tokenData
+      );
+
+      return res.status(401).send(
+        "Discord login failed. Please try again."
+      );
     }
 
-    // Fetch Discord account.
     const userResponse = await fetch(
       "https://discord.com/api/users/@me",
       {
@@ -283,28 +309,46 @@ app.get("/auth/discord/callback", async (req, res) => {
     const discordUser = await userResponse.json();
 
     if (!userResponse.ok || !discordUser.id) {
-      console.error("Discord user request failed:", discordUser);
-      return res.status(401).send("Could not retrieve your Discord account.");
+      console.error(
+        "Discord user request failed:",
+        discordUser
+      );
+
+      return res.status(401).send(
+        "Could not retrieve your Discord account."
+      );
     }
 
-    // Regenerate session to prevent session fixation.
     req.session.regenerate(sessionError => {
       if (sessionError) {
-        console.error("Session regeneration error:", sessionError);
-        return res.status(500).send("Could not create login session.");
+        console.error(
+          "Session regeneration error:",
+          sessionError
+        );
+
+        return res.status(500).send(
+          "Could not create login session."
+        );
       }
 
       req.session.user = {
         id: discordUser.id,
-        username: discordUser.global_name ||
+        username:
+          discordUser.global_name ||
           discordUser.username,
         avatar: discordUser.avatar || null
       };
 
       req.session.save(saveError => {
         if (saveError) {
-          console.error("Session save error:", saveError);
-          return res.status(500).send("Could not save login session.");
+          console.error(
+            "Session save error:",
+            saveError
+          );
+
+          return res.status(500).send(
+            "Could not save login session."
+          );
         }
 
         console.log(
@@ -316,8 +360,14 @@ app.get("/auth/discord/callback", async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Discord OAuth callback error:", error);
-    res.status(500).send("Discord login error. Please try again.");
+    console.error(
+      "Discord OAuth callback error:",
+      error
+    );
+
+    res.status(500).send(
+      "Discord login error. Please try again."
+    );
   }
 });
 
@@ -347,6 +397,7 @@ app.post("/auth/logout", (req, res) => {
   req.session.destroy(error => {
     if (error) {
       console.error("Logout error:", error);
+
       return res.status(500).json({
         ok: false,
         error: "Could not logout."
@@ -402,7 +453,11 @@ const upload = multer({
     ];
 
     if (!allowed.includes(file.mimetype)) {
-      return callback(new Error("Only PNG, JPG and WEBP images are allowed."));
+      return callback(
+        new Error(
+          "Only PNG, JPG and WEBP images are allowed."
+        )
+      );
     }
 
     callback(null, true);
@@ -445,7 +500,9 @@ app.post("/api/apply", requireLogin, async (req, res) => {
     );
 
     if (!channel || !channel.isTextBased()) {
-      throw new Error("Application channel not found.");
+      throw new Error(
+        "Application channel not found."
+      );
     }
 
     const user = req.session.user;
@@ -455,21 +512,69 @@ app.post("/api/apply", requireLogin, async (req, res) => {
       .setTitle("New Helper Application")
       .setDescription(`Applicant: <@${user.id}>`)
       .addFields(
-        { name: "Discord", value: `${user.username} (${user.id})` },
-        { name: "Minecraft IGN", value: String(req.body.ign) },
-        { name: "Age", value: String(req.body.age), inline: true },
-        { name: "Timezone", value: String(req.body.timezone), inline: true },
-        { name: "Country", value: String(req.body.country), inline: true },
-        { name: "1. Why do you want to become a Helper?", value: String(req.body.q1).slice(0, 1024) },
-        { name: "2. What makes you suitable?", value: String(req.body.q2).slice(0, 1024) },
-        { name: "3. Previous staff experience?", value: String(req.body.q3).slice(0, 1024) },
-        { name: "4. How would you handle a rule-breaker?", value: String(req.body.q4).slice(0, 1024) },
-        { name: "5. How would you handle an argument?", value: String(req.body.q5).slice(0, 1024) },
-        { name: "6. What if a player reports a bug?", value: String(req.body.q6).slice(0, 1024) },
-        { name: "7. How active can you be?", value: String(req.body.q7).slice(0, 1024) },
-        { name: "8. What if another staff member breaks a rule?", value: String(req.body.q8).slice(0, 1024) },
-        { name: "9. How would you help a new player?", value: String(req.body.q9).slice(0, 1024) },
-        { name: "10. Anything else?", value: String(req.body.q10).slice(0, 1024) }
+        {
+          name: "Discord",
+          value: `${user.username} (${user.id})`
+        },
+        {
+          name: "Minecraft IGN",
+          value: String(req.body.ign).slice(0, 1024)
+        },
+        {
+          name: "Age",
+          value: String(req.body.age).slice(0, 1024),
+          inline: true
+        },
+        {
+          name: "Timezone",
+          value: String(req.body.timezone).slice(0, 1024),
+          inline: true
+        },
+        {
+          name: "Country",
+          value: String(req.body.country).slice(0, 1024),
+          inline: true
+        },
+        {
+          name: "1. Why do you want to become a Helper?",
+          value: String(req.body.q1).slice(0, 1024)
+        },
+        {
+          name: "2. What makes you suitable?",
+          value: String(req.body.q2).slice(0, 1024)
+        },
+        {
+          name: "3. Previous staff experience?",
+          value: String(req.body.q3).slice(0, 1024)
+        },
+        {
+          name: "4. How would you handle a rule-breaker?",
+          value: String(req.body.q4).slice(0, 1024)
+        },
+        {
+          name: "5. How would you handle an argument?",
+          value: String(req.body.q5).slice(0, 1024)
+        },
+        {
+          name: "6. What if a player reports a bug?",
+          value: String(req.body.q6).slice(0, 1024)
+        },
+        {
+          name: "7. How active can you be?",
+          value: String(req.body.q7).slice(0, 1024)
+        },
+        {
+          name: "8. What if another staff member breaks a rule?",
+          value: String(req.body.q8).slice(0, 1024)
+        },
+        {
+          name: "9. How would you help a new player?",
+          value: String(req.body.q9).slice(0, 1024)
+        },
+        {
+          name: "10. Anything else?",
+          value: String(req.body.q10).slice(0, 1024)
+        }
       )
       .setTimestamp();
 
@@ -478,6 +583,7 @@ app.post("/api/apply", requireLogin, async (req, res) => {
         .setCustomId(`aetheris_approve:${user.id}`)
         .setLabel("Approve")
         .setStyle(ButtonStyle.Success),
+
       new ButtonBuilder()
         .setCustomId(`aetheris_reject:${user.id}`)
         .setLabel("Reject")
@@ -495,7 +601,10 @@ app.post("/api/apply", requireLogin, async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Application submission error:", error);
+    console.error(
+      "Application submission error:",
+      error
+    );
 
     res.status(500).json({
       ok: false,
@@ -525,7 +634,7 @@ app.post(
 
       const { rank, ign, reference } = req.body;
 
-      if (!rank || !RANKS[rank]) {
+      if (!rank || !Object.prototype.hasOwnProperty.call(RANKS, rank)) {
         return res.status(400).json({
           ok: false,
           error: "Invalid rank selected."
@@ -539,24 +648,36 @@ app.post(
         });
       }
 
-      if (String(ign).length > 32 || String(reference).length > 100) {
+      const cleanIgn = String(ign).trim();
+      const cleanReference = String(reference).trim();
+
+      if (!/^[A-Za-z0-9_]{1,16}$/.test(cleanIgn)) {
         return res.status(400).json({
           ok: false,
-          error: "Invalid IGN or reference number."
+          error: "Please enter a valid Minecraft username."
+        });
+      }
+
+      if (cleanReference.length > 100) {
+        return res.status(400).json({
+          ok: false,
+          error: "Invalid reference number."
         });
       }
 
       const user = req.session.user;
 
+      // IMPORTANT:
+      // Database column is "ign", not "minecraft_ign".
       const { data, error } = await supabase
         .from("aetheris_payments")
         .insert({
           discord_id: user.id,
           discord_username: user.username,
-          minecraft_ign: String(ign).trim(),
+          ign: cleanIgn,
           rank,
           amount: RANKS[rank],
-          reference: String(reference).trim(),
+          reference: cleanReference,
           status: "pending"
         })
         .select()
@@ -570,8 +691,14 @@ app.post(
           });
         }
 
-        console.error("Supabase payment insert error:", error);
-        throw new Error("Could not save payment record.");
+        console.error(
+          "Supabase payment insert error:",
+          error
+        );
+
+        throw new Error(
+          "Could not save payment record."
+        );
       }
 
       insertedPayment = data;
@@ -581,7 +708,9 @@ app.post(
       );
 
       if (!channel || !channel.isTextBased()) {
-        throw new Error("Payment review channel not found.");
+        throw new Error(
+          "Payment review channel not found."
+        );
       }
 
       const extension = {
@@ -600,25 +729,54 @@ app.post(
       const embed = new EmbedBuilder()
         .setColor(0xf0b232)
         .setTitle("New Rank Payment")
-        .setDescription("A new payment is waiting for staff verification.")
+        .setDescription(
+          "A new payment is waiting for staff verification."
+        )
         .addFields(
-          { name: "Player", value: `<@${user.id}>`, inline: true },
-          { name: "Minecraft IGN", value: String(ign), inline: true },
-          { name: "Rank", value: rank, inline: true },
-          { name: "Amount", value: `₱${RANKS[rank]}`, inline: true },
-          { name: "Reference Number", value: String(reference) },
-          { name: "Status", value: "Pending staff verification" }
+          {
+            name: "Player",
+            value: `<@${user.id}>`,
+            inline: true
+          },
+          {
+            name: "Minecraft IGN",
+            value: cleanIgn,
+            inline: true
+          },
+          {
+            name: "Rank",
+            value: rank,
+            inline: true
+          },
+          {
+            name: "Amount",
+            value: `₱${RANKS[rank]}`,
+            inline: true
+          },
+          {
+            name: "Reference Number",
+            value: cleanReference
+          },
+          {
+            name: "Status",
+            value: "Pending staff verification"
+          }
         )
         .setImage(`attachment://${filename}`)
         .setTimestamp();
 
       const buttons = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setCustomId(`aetheris_payment_approve:${data.id}`)
+          .setCustomId(
+            `aetheris_payment_approve:${data.id}`
+          )
           .setLabel("Approve")
           .setStyle(ButtonStyle.Success),
+
         new ButtonBuilder()
-          .setCustomId(`aetheris_payment_reject:${data.id}`)
+          .setCustomId(
+            `aetheris_payment_reject:${data.id}`
+          )
           .setLabel("Reject")
           .setStyle(ButtonStyle.Danger)
       );
@@ -631,12 +789,21 @@ app.post(
 
       const { error: updateError } = await supabase
         .from("aetheris_payments")
-        .update({ discord_message_id: message.id })
+        .update({
+          discord_message_id: message.id
+        })
         .eq("id", data.id);
 
       if (updateError) {
-        console.error("Payment message ID update error:", updateError);
+        console.error(
+          "Payment message ID update error:",
+          updateError
+        );
       }
+
+      console.log(
+        `Payment submitted successfully: ${data.id}`
+      );
 
       res.json({
         ok: true,
@@ -644,7 +811,10 @@ app.post(
       });
 
     } catch (error) {
-      console.error("Payment submission error:", error);
+      console.error(
+        "Payment submission error:",
+        error
+      );
 
       // Remove the pending record if Discord notification failed.
       if (insertedPayment && supabase) {
@@ -655,7 +825,10 @@ app.post(
             .eq("id", insertedPayment.id)
             .eq("status", "pending");
         } catch (deleteError) {
-          console.error("Payment cleanup error:", deleteError);
+          console.error(
+            "Payment cleanup error:",
+            deleteError
+          );
         }
       }
 
@@ -695,8 +868,13 @@ async function runLuckPerms(ign, rank) {
       `lp user ${ign} parent set ${rank.toLowerCase()}`
     );
 
-    console.log(`LuckPerms result for ${ign}:`, result);
+    console.log(
+      `LuckPerms result for ${ign}:`,
+      result
+    );
+
     return result;
+
   } finally {
     await rcon.end();
   }
@@ -712,8 +890,12 @@ function canReview(interaction) {
   return Boolean(
     permissions &&
     (
-      permissions.has(PermissionsBitField.Flags.Administrator) ||
-      permissions.has(PermissionsBitField.Flags.ManageRoles)
+      permissions.has(
+        PermissionsBitField.Flags.Administrator
+      ) ||
+      permissions.has(
+        PermissionsBitField.Flags.ManageRoles
+      )
     )
   );
 }
@@ -722,7 +904,11 @@ function canReview(interaction) {
 // PAYMENT APPROVE / REJECT
 // --------------------------------------------------
 
-async function handlePaymentDecision(interaction, action, paymentId) {
+async function handlePaymentDecision(
+  interaction,
+  action,
+  paymentId
+) {
   if (!canReview(interaction)) {
     return interaction.reply({
       content: "You do not have permission to review payments.",
@@ -737,6 +923,11 @@ async function handlePaymentDecision(interaction, action, paymentId) {
     .maybeSingle();
 
   if (error || !payment) {
+    console.error(
+      "Payment lookup error:",
+      error
+    );
+
     return interaction.reply({
       content: "Payment record not found.",
       ephemeral: true
@@ -751,7 +942,7 @@ async function handlePaymentDecision(interaction, action, paymentId) {
   }
 
   if (action === "reject") {
-    const { error: updateError } = await supabase
+    const { data: updated, error: updateError } = await supabase
       .from("aetheris_payments")
       .update({
         status: "rejected",
@@ -759,10 +950,15 @@ async function handlePaymentDecision(interaction, action, paymentId) {
         reviewed_at: new Date().toISOString()
       })
       .eq("id", paymentId)
-      .eq("status", "pending");
+      .eq("status", "pending")
+      .select("id");
 
-    if (updateError) {
-      console.error("Payment rejection update error:", updateError);
+    if (updateError || !updated || updated.length === 0) {
+      console.error(
+        "Payment rejection update error:",
+        updateError
+      );
+
       return interaction.reply({
         content: "Could not update payment status.",
         ephemeral: true
@@ -777,7 +973,7 @@ async function handlePaymentDecision(interaction, action, paymentId) {
     return;
   }
 
-  // Staff must manually verify the payment in GCash first.
+  // Staff must manually verify GCash payment first.
   if (!rconReady()) {
     return interaction.reply({
       content: "RCON is not configured. No rank was assigned.",
@@ -788,24 +984,32 @@ async function handlePaymentDecision(interaction, action, paymentId) {
   await interaction.deferReply({ ephemeral: true });
 
   try {
+    // Database column is "ign".
     const result = await runLuckPerms(
-      payment.minecraft_ign,
+      payment.ign,
       payment.rank
     );
 
-    const { error: updateError } = await supabase
+    // Database column is "rcon_response".
+    const { data: updated, error: updateError } = await supabase
       .from("aetheris_payments")
       .update({
         status: "approved",
         reviewed_by: interaction.user.id,
         reviewed_at: new Date().toISOString(),
-        rcon_result: String(result || "Rank command sent.")
+        rcon_response: String(
+          result || "Rank command sent."
+        )
       })
       .eq("id", paymentId)
-      .eq("status", "pending");
+      .eq("status", "pending")
+      .select("id");
 
-    if (updateError) {
-      console.error("Payment approval DB update error:", updateError);
+    if (updateError || !updated || updated.length === 0) {
+      console.error(
+        "Payment approval DB update error:",
+        updateError
+      );
 
       return interaction.editReply(
         "The rank command was sent, but the database update failed. Check the player's rank and payment record before retrying."
@@ -813,7 +1017,7 @@ async function handlePaymentDecision(interaction, action, paymentId) {
     }
 
     await interaction.editReply(
-      `Payment approved and ${payment.rank} rank command sent to ${payment.minecraft_ign}.`
+      `Payment approved and ${payment.rank} rank command sent to ${payment.ign}.`
     );
 
     await interaction.message.edit({
@@ -822,7 +1026,10 @@ async function handlePaymentDecision(interaction, action, paymentId) {
     });
 
   } catch (error) {
-    console.error("Payment approval error:", error);
+    console.error(
+      "Payment approval error:",
+      error
+    );
 
     await interaction.editReply(
       "Could not complete rank assignment. Check the RCON connection and server console before retrying."
@@ -834,7 +1041,11 @@ async function handlePaymentDecision(interaction, action, paymentId) {
 // HELPER APPROVE / REJECT
 // --------------------------------------------------
 
-async function handleHelperDecision(interaction, action, discordId) {
+async function handleHelperDecision(
+  interaction,
+  action,
+  discordId
+) {
   if (!canReview(interaction)) {
     return interaction.reply({
       content: "You do not have permission to review applications.",
@@ -869,7 +1080,10 @@ async function handleHelperDecision(interaction, action, discordId) {
     });
 
   } catch (error) {
-    console.error("Helper approval error:", error);
+    console.error(
+      "Helper approval error:",
+      error
+    );
 
     await interaction.reply({
       content: "Could not assign the Helper role. Check bot permissions and role hierarchy.",
@@ -886,7 +1100,8 @@ bot.on("interactionCreate", async interaction => {
   if (!interaction.isButton()) return;
 
   try {
-    const [customId, targetId] = interaction.customId.split(":");
+    const [customId, targetId] =
+      interaction.customId.split(":");
 
     if (
       customId === "aetheris_payment_approve" ||
@@ -900,9 +1115,16 @@ bot.on("interactionCreate", async interaction => {
       }
 
       const action =
-        customId === "aetheris_payment_approve" ? "approve" : "reject";
+        customId === "aetheris_payment_approve"
+          ? "approve"
+          : "reject";
 
-      await handlePaymentDecision(interaction, action, targetId);
+      await handlePaymentDecision(
+        interaction,
+        action,
+        targetId
+      );
+
       return;
     }
 
@@ -911,13 +1133,22 @@ bot.on("interactionCreate", async interaction => {
       customId === "aetheris_reject"
     ) {
       const action =
-        customId === "aetheris_approve" ? "approve" : "reject";
+        customId === "aetheris_approve"
+          ? "approve"
+          : "reject";
 
-      await handleHelperDecision(interaction, action, targetId);
+      await handleHelperDecision(
+        interaction,
+        action,
+        targetId
+      );
     }
 
   } catch (error) {
-    console.error("Discord interaction error:", error);
+    console.error(
+      "Discord interaction error:",
+      error
+    );
 
     const reply = {
       content: "Could not process this decision. Check bot permissions and role hierarchy.",
@@ -940,13 +1171,16 @@ app.use((error, req, res, next) => {
   if (error instanceof multer.MulterError) {
     return res.status(400).json({
       ok: false,
-      error: error.code === "LIMIT_FILE_SIZE"
-        ? "Receipt must not exceed 5 MB."
-        : "Invalid file upload."
+      error:
+        error.code === "LIMIT_FILE_SIZE"
+          ? "Receipt must not exceed 5 MB."
+          : "Invalid file upload."
     });
   }
 
   if (error) {
+    console.error("Request error:", error);
+
     return res.status(400).json({
       ok: false,
       error: error.message || "Request error."
@@ -965,7 +1199,8 @@ app.get("/health", (req, res) => {
     ok: true,
     botReady,
     paymentsConfigured,
-    rconConfigured
+    rconConfigured,
+    supabaseReady
   });
 });
 
@@ -974,11 +1209,16 @@ app.get("/health", (req, res) => {
 // --------------------------------------------------
 
 app.listen(PORT, () => {
-  console.log(`Aetheris application website running on port ${PORT}`);
+  console.log(
+    `Aetheris application website running on port ${PORT}`
+  );
 });
 
 if (process.env.DISCORD_BOT_TOKEN) {
   bot.login(process.env.DISCORD_BOT_TOKEN).catch(error => {
-    console.error("Discord bot login failed:", error);
+    console.error(
+      "Discord bot login failed:",
+      error
+    );
   });
 }

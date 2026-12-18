@@ -1,17 +1,19 @@
 
-const form = document.getElementById("application");
-const button = document.getElementById("submit");
-const statusText = document.getElementById("status");
+"use strict";
 
-const loginStatus = document.getElementById("login-status");
-const loginButton = document.getElementById("discord-login");
-const logoutButton = document.getElementById("discord-logout");
+/* ==========================================
+   AETHERIS SMP - WEBSITE SCRIPT
+========================================== */
+
+/* RANK PRICES */
 
 const RANK_PRICES = {
   Vortex: 350,
   Nimbus: 300,
   Solstice: 250
 };
+
+/* RANK PERKS */
 
 const RANK_PERKS = {
   Vortex: [
@@ -29,6 +31,7 @@ const RANK_PERKS = {
     "/stonecutter",
     "Weekly Vortex Key"
   ],
+
   Nimbus: [
     "/craft",
     "/hat",
@@ -42,6 +45,7 @@ const RANK_PERKS = {
     "/stonecutter",
     "Weekly Nimbus Key"
   ],
+
   Solstice: [
     "/craft",
     "/hat",
@@ -55,14 +59,90 @@ const RANK_PERKS = {
   ]
 };
 
+/* GLOBAL STATE */
+
 let appliedDiscount = null;
+let isLoggedIn = false;
+
+/* ==========================================
+   DOM ELEMENTS
+========================================== */
+
+const applicationForm =
+  document.getElementById("application");
+
+const applicationButton =
+  document.getElementById("submit");
+
+const applicationStatus =
+  document.getElementById("status");
+
+const loginStatus =
+  document.getElementById("login-status");
+
+const loginButton =
+  document.getElementById("discord-login");
+
+const logoutButton =
+  document.getElementById("discord-logout");
+
+const rankSelect =
+  document.getElementById("rank");
+
+const rankPerks =
+  document.getElementById("rank-perks");
+
+const discountInput =
+  document.getElementById("discount-code");
+
+const applyDiscountButton =
+  document.getElementById("apply-discount");
+
+const discountStatus =
+  document.getElementById("discount-status");
+
+const originalPriceElement =
+  document.getElementById("original-price");
+
+const discountAmountElement =
+  document.getElementById("discount-amount");
+
+const finalPriceElement =
+  document.getElementById("final-price");
+
+const paymentForm =
+  document.getElementById("payment-form");
+
+const paymentStatus =
+  document.getElementById("store-status");
+
+const paymentSubmitButton =
+  document.getElementById("store-submit");
+
+/* ==========================================
+   GENERAL FUNCTIONS
+========================================== */
 
 function formatPHP(amount) {
   return new Intl.NumberFormat("en-PH", {
     style: "currency",
     currency: "PHP",
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2
   }).format(Number(amount) || 0);
+}
+
+function setText(element, message) {
+  if (element) {
+    element.textContent = message;
+  }
+}
+
+function setButtonLoading(button, loading, loadingText, normalText) {
+  if (!button) return;
+
+  button.disabled = loading;
+  button.textContent = loading ? loadingText : normalText;
 }
 
 async function apiRequest(url, options = {}) {
@@ -74,352 +154,588 @@ async function apiRequest(url, options = {}) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok || data.ok === false) {
-    throw new Error(data.error || data.message || "Request failed.");
+    throw new Error(
+      data.error ||
+      data.message ||
+      `Request failed (${response.status}).`
+    );
   }
 
   return data;
 }
 
-/* DISCORD LOGIN */
+function getSelectedRank() {
+  return rankSelect ? rankSelect.value : "";
+}
+
+function isValidRank(rank) {
+  return Object.prototype.hasOwnProperty.call(
+    RANK_PRICES,
+    rank
+  );
+}
+
+/* ==========================================
+   DISCORD LOGIN
+========================================== */
 
 if (loginButton) {
   loginButton.addEventListener("click", () => {
     const next = window.location.pathname;
+
     window.location.href =
       `/auth/discord?next=${encodeURIComponent(next)}`;
   });
 }
 
+/* LOGOUT */
+
 if (logoutButton) {
   logoutButton.addEventListener("click", async () => {
+    setButtonLoading(
+      logoutButton,
+      true,
+      "Logging out...",
+      "Logout"
+    );
+
     try {
       await apiRequest("/auth/logout", {
         method: "POST"
       });
 
       window.location.reload();
+
     } catch (error) {
       alert(error.message);
+
+      setButtonLoading(
+        logoutButton,
+        false,
+        "Logging out...",
+        "Logout"
+      );
     }
   });
 }
+
+/* CHECK LOGIN STATUS */
 
 async function refreshLoginStatus() {
   try {
     const data = await apiRequest("/auth/status");
 
-    if (data.loggedIn) {
-      if (loginStatus) {
-        loginStatus.textContent =
-          `Logged in as ${data.user.username}`;
+    isLoggedIn = Boolean(data.loggedIn);
+
+    if (isLoggedIn) {
+      setText(
+        loginStatus,
+        `Logged in as ${data.user.username}`
+      );
+
+      if (loginButton) {
+        loginButton.hidden = true;
       }
 
-      if (loginButton) loginButton.hidden = true;
-      if (logoutButton) logoutButton.hidden = false;
+      if (logoutButton) {
+        logoutButton.hidden = false;
+      }
+
     } else {
-      if (loginStatus) {
-        loginStatus.textContent = "Not logged in";
+      setText(loginStatus, "Not logged in");
+
+      if (loginButton) {
+        loginButton.hidden = false;
       }
 
-      if (loginButton) loginButton.hidden = false;
-      if (logoutButton) logoutButton.hidden = true;
+      if (logoutButton) {
+        logoutButton.hidden = true;
+      }
     }
-  } catch {
-    if (loginStatus) {
-      loginStatus.textContent = "Unable to check login status";
-    }
+
+  } catch (error) {
+    isLoggedIn = false;
+
+    setText(
+      loginStatus,
+      "Unable to check login status"
+    );
+
+    console.error("Login status error:", error);
   }
 }
 
-/* HELPER APPLICATION */
+/* ==========================================
+   HELPER APPLICATION
+========================================== */
 
-if (form) {
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+if (applicationForm) {
+  applicationForm.addEventListener(
+    "submit",
+    async event => {
+      event.preventDefault();
 
-    if (button) {
-      button.disabled = true;
-      button.textContent = "Submitting...";
-    }
-
-    if (statusText) {
-      statusText.textContent = "Submitting your application...";
-    }
-
-    try {
-      const formData = new FormData(form);
-
-      const data = await apiRequest("/api/application", {
-        method: "POST",
-        body: formData
-      });
-
-      if (statusText) {
-        statusText.textContent =
-          data.message || "Application submitted successfully!";
+      if (!applicationForm.reportValidity()) {
+        return;
       }
 
-      form.reset();
-    } catch (error) {
-      if (statusText) {
-        statusText.textContent = error.message;
-      }
-    } finally {
-      if (button) {
-        button.disabled = false;
-        button.textContent = "Submit Application";
+      setButtonLoading(
+        applicationButton,
+        true,
+        "Submitting...",
+        "Submit Application"
+      );
+
+      setText(
+        applicationStatus,
+        "Submitting your application..."
+      );
+
+      try {
+        const formData = new FormData(applicationForm);
+
+        const data = await apiRequest(
+          "/api/application",
+          {
+            method: "POST",
+            body: formData
+          }
+        );
+
+        setText(
+          applicationStatus,
+          data.message ||
+          "Application submitted successfully!"
+        );
+
+        applicationForm.reset();
+
+      } catch (error) {
+        setText(
+          applicationStatus,
+          error.message
+        );
+
+        console.error(
+          "Application submission error:",
+          error
+        );
+
+      } finally {
+        setButtonLoading(
+          applicationButton,
+          false,
+          "Submitting...",
+          "Submit Application"
+        );
       }
     }
+  );
+}
+
+/* ==========================================
+   RANK DISPLAY
+========================================== */
+
+function updatePriceDisplay(
+  original,
+  discountPercent = 0
+) {
+  const safeOriginal = Number(original) || 0;
+
+  const safePercent = Math.min(
+    100,
+    Math.max(0, Number(discountPercent) || 0)
+  );
+
+  const discount =
+    safeOriginal * (safePercent / 100);
+
+  const finalPrice =
+    safeOriginal - discount;
+
+  setText(
+    originalPriceElement,
+    formatPHP(safeOriginal)
+  );
+
+  setText(
+    discountAmountElement,
+    `-${formatPHP(discount)}`
+  );
+
+  setText(
+    finalPriceElement,
+    formatPHP(finalPrice)
+  );
+}
+
+/* UPDATE PERKS */
+
+function updateRankPerks(rank) {
+  if (!rankPerks) return;
+
+  rankPerks.replaceChildren();
+
+  if (!isValidRank(rank)) {
+    rankPerks.textContent =
+      "Select a rank to view its perks.";
+
+    return;
+  }
+
+  const heading = document.createElement("h3");
+
+  heading.textContent = `${rank} Perks`;
+
+  const list = document.createElement("ul");
+
+  RANK_PERKS[rank].forEach(perk => {
+    const item = document.createElement("li");
+
+    item.textContent = perk;
+
+    list.appendChild(item);
   });
+
+  rankPerks.append(heading, list);
 }
 
-/* STORE ELEMENTS */
-
-const rankSelect = document.getElementById("rank");
-const rankPerks = document.getElementById("rank-perks");
-
-const discountInput = document.getElementById("discount-code");
-const applyDiscountButton = document.getElementById("apply-discount");
-const discountStatus = document.getElementById("discount-status");
-
-const originalPriceElement = document.getElementById("original-price");
-const discountAmountElement = document.getElementById("discount-amount");
-const finalPriceElement = document.getElementById("final-price");
-
-const paymentForm = document.getElementById("payment-form");
-const paymentStatus = document.getElementById("store-status");
-
-/* RANK DISPLAY */
-
-function getSelectedRank() {
-  return rankSelect ? rankSelect.value : "";
-}
-
-function updatePriceDisplay(original, discountPercent = 0) {
-  const discount = original * (discountPercent / 100);
-  const finalPrice = original - discount;
-
-  if (originalPriceElement) {
-    originalPriceElement.textContent = formatPHP(original);
-  }
-
-  if (discountAmountElement) {
-    discountAmountElement.textContent = `-${formatPHP(discount)}`;
-  }
-
-  if (finalPriceElement) {
-    finalPriceElement.textContent = formatPHP(finalPrice);
-  }
-}
+/* UPDATE SELECTED RANK */
 
 function updateRankDisplay() {
   const rank = getSelectedRank();
+
   const price = RANK_PRICES[rank] || 0;
 
   appliedDiscount = null;
 
-  if (discountStatus) {
-    discountStatus.textContent = "";
-  }
+  setText(discountStatus, "");
 
   if (discountInput) {
     discountInput.value = "";
   }
 
-  if (rankPerks) {
-    rankPerks.innerHTML = "";
-
-    if (RANK_PERKS[rank]) {
-      const heading = document.createElement("h3");
-      heading.textContent = `${rank} Perks`;
-
-      const list = document.createElement("ul");
-
-      RANK_PERKS[rank].forEach((perk) => {
-        const item = document.createElement("li");
-        item.textContent = perk;
-        list.appendChild(item);
-      });
-
-      rankPerks.append(heading, list);
-    } else {
-      rankPerks.textContent = "Select a rank to view its perks.";
-    }
-  }
+  updateRankPerks(rank);
 
   updatePriceDisplay(price, 0);
 }
 
 if (rankSelect) {
-  rankSelect.addEventListener("change", updateRankDisplay);
+  rankSelect.addEventListener(
+    "change",
+    updateRankDisplay
+  );
 }
 
-/* DISCOUNT CODE */
+/* ==========================================
+   DISCOUNT CODE
+========================================== */
 
 if (applyDiscountButton) {
-  applyDiscountButton.addEventListener("click", async () => {
-    const code = discountInput?.value.trim();
-    const rank = getSelectedRank();
+  applyDiscountButton.addEventListener(
+    "click",
+    async () => {
+      const code = discountInput
+        ? discountInput.value.trim()
+        : "";
 
-    if (!rank || !RANK_PRICES[rank]) {
-      if (discountStatus) {
-        discountStatus.textContent = "Please select a rank first.";
+      const rank = getSelectedRank();
+
+      if (!isValidRank(rank)) {
+        setText(
+          discountStatus,
+          "Please select a rank first."
+        );
+
+        return;
       }
-      return;
-    }
 
-    if (!code) {
-      if (discountStatus) {
-        discountStatus.textContent = "Enter a discount code.";
+      if (!code) {
+        setText(
+          discountStatus,
+          "Enter a discount code."
+        );
+
+        return;
       }
-      return;
-    }
 
-    applyDiscountButton.disabled = true;
-    applyDiscountButton.textContent = "Checking...";
-
-    try {
-      const data = await apiRequest("/api/discount/validate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ code, rank })
-      });
-
-      appliedDiscount = {
-        code: data.code,
-        discountPercent: Number(data.discountPercent)
-      };
-
-      updatePriceDisplay(
-        Number(data.originalAmount),
-        Number(data.discountPercent)
+      setButtonLoading(
+        applyDiscountButton,
+        true,
+        "Checking...",
+        "Apply"
       );
 
-      if (discountStatus) {
-        discountStatus.textContent =
-          `${data.discountPercent}% discount applied successfully!`;
-      }
-    } catch (error) {
       appliedDiscount = null;
-      updatePriceDisplay(RANK_PRICES[rank], 0);
 
-      if (discountStatus) {
-        discountStatus.textContent = error.message;
+      try {
+        const data = await apiRequest(
+          "/api/discount/validate",
+          {
+            method: "POST",
+
+            headers: {
+              "Content-Type": "application/json"
+            },
+
+            body: JSON.stringify({
+              code,
+              rank
+            })
+          }
+        );
+
+        const discountPercent =
+          Number(data.discountPercent);
+
+        const originalAmount =
+          Number(data.originalAmount);
+
+        if (
+          !data.code ||
+          !Number.isFinite(discountPercent) ||
+          !Number.isFinite(originalAmount)
+        ) {
+          throw new Error(
+            "Invalid discount response."
+          );
+        }
+
+        appliedDiscount = {
+          code: data.code,
+          discountPercent
+        };
+
+        updatePriceDisplay(
+          originalAmount,
+          discountPercent
+        );
+
+        setText(
+          discountStatus,
+          `${discountPercent}% discount applied successfully!`
+        );
+
+      } catch (error) {
+        appliedDiscount = null;
+
+        updatePriceDisplay(
+          RANK_PRICES[rank],
+          0
+        );
+
+        setText(
+          discountStatus,
+          error.message
+        );
+
+        console.error(
+          "Discount validation error:",
+          error
+        );
+
+      } finally {
+        setButtonLoading(
+          applyDiscountButton,
+          false,
+          "Checking...",
+          "Apply"
+        );
       }
-    } finally {
-      applyDiscountButton.disabled = false;
-      applyDiscountButton.textContent = "Apply";
     }
+  );
+}
+
+/* REMOVE APPLIED DISCOUNT IF CODE CHANGES */
+
+if (discountInput) {
+  discountInput.addEventListener("input", () => {
+    if (!appliedDiscount) return;
+
+    appliedDiscount = null;
+
+    const rank = getSelectedRank();
+
+    updatePriceDisplay(
+      RANK_PRICES[rank] || 0,
+      0
+    );
+
+    setText(
+      discountStatus,
+      "Discount removed. Apply the code again."
+    );
   });
 }
 
-/* PAYMENT SUBMISSION */
+/* ==========================================
+   PAYMENT SUBMISSION
+========================================== */
 
 if (paymentForm) {
-  paymentForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  paymentForm.addEventListener(
+    "submit",
+    async event => {
+      event.preventDefault();
 
-    const rank = getSelectedRank();
-
-    if (!rank || !RANK_PRICES[rank]) {
-      if (paymentStatus) {
-        paymentStatus.textContent = "Please select a rank.";
+      if (!paymentForm.reportValidity()) {
+        return;
       }
-      return;
-    }
 
-    const submitButton = document.getElementById("store-submit");
+      const rank = getSelectedRank();
 
-    if (submitButton) {
-      submitButton.disabled = true;
-      submitButton.textContent = "Submitting...";
-    }
+      if (!isValidRank(rank)) {
+        setText(
+          paymentStatus,
+          "Please select a valid rank."
+        );
 
-    if (paymentStatus) {
-      paymentStatus.textContent = "Submitting payment...";
-    }
+        return;
+      }
 
-    try {
       const formData = new FormData(paymentForm);
 
       formData.set("rank", rank);
 
-      if (appliedDiscount?.code) {
-        formData.set("discount_code", appliedDiscount.code);
+      if (appliedDiscount && appliedDiscount.code) {
+        formData.set(
+          "discount_code",
+          appliedDiscount.code
+        );
       } else {
         formData.delete("discount_code");
       }
 
-      const data = await apiRequest("/api/payments", {
-        method: "POST",
-        body: formData
-      });
+      setButtonLoading(
+        paymentSubmitButton,
+        true,
+        "Submitting...",
+        "Submit Payment"
+      );
 
-      if (paymentStatus) {
-        paymentStatus.textContent =
+      setText(
+        paymentStatus,
+        "Submitting payment..."
+      );
+
+      try {
+        const data = await apiRequest(
+          "/api/payments",
+          {
+            method: "POST",
+            body: formData
+          }
+        );
+
+        setText(
+          paymentStatus,
           data.message ||
-          "Payment submitted! Please wait for staff verification.";
-      }
+          "Payment submitted! Please wait for staff verification."
+        );
 
-      paymentForm.reset();
-      appliedDiscount = null;
-      updateRankDisplay();
+        paymentForm.reset();
 
-      loadLeaderboard();
-      loadRecentPayments();
+        appliedDiscount = null;
 
-    } catch (error) {
-      if (paymentStatus) {
-        paymentStatus.textContent = error.message;
-      }
-    } finally {
-      if (submitButton) {
-        submitButton.disabled = false;
-        submitButton.textContent = "Submit Payment";
+        updateRankDisplay();
+
+        await Promise.allSettled([
+          loadLeaderboard(),
+          loadRecentPayments()
+        ]);
+
+      } catch (error) {
+        setText(
+          paymentStatus,
+          error.message
+        );
+
+        console.error(
+          "Payment submission error:",
+          error
+        );
+
+      } finally {
+        setButtonLoading(
+          paymentSubmitButton,
+          false,
+          "Submitting...",
+          "Submit Payment"
+        );
       }
     }
-  });
+  );
 }
 
-/* TOP CUSTOMERS */
+/* ==========================================
+   TOP CUSTOMERS
+========================================== */
 
 async function loadLeaderboard() {
-  const container = document.getElementById("leaderboard");
+  const container =
+    document.getElementById("leaderboard");
+
   if (!container) return;
 
-  container.textContent = "Loading Top Customers...";
+  container.textContent =
+    "Loading Top Customers...";
 
   try {
-    const data = await apiRequest("/api/leaderboard");
+    const data = await apiRequest(
+      "/api/leaderboard"
+    );
 
-    container.innerHTML = "";
+    container.replaceChildren();
 
-    if (!data.customers || data.customers.length === 0) {
-      container.textContent = "No customers yet.";
+    const customers = data.customers || [];
+
+    if (customers.length === 0) {
+      container.textContent =
+        "No customers yet.";
+
       return;
     }
 
-    data.customers.forEach((customer) => {
+    customers.forEach(customer => {
       const item = document.createElement("div");
+
       item.className = "leaderboard-item";
 
       const position = document.createElement("span");
+
       position.className = "leaderboard-position";
-      position.textContent = `#${customer.position}`;
+
+      position.textContent =
+        `#${customer.position}`;
 
       const avatar = document.createElement("img");
+
       avatar.className = "customer-avatar";
+
       avatar.alt = "";
-      avatar.src = customer.avatar || "/default-avatar.png";
+
+      avatar.loading = "lazy";
+
+      avatar.src =
+        customer.avatar || "/default-avatar.png";
+
+      avatar.onerror = () => {
+        avatar.onerror = null;
+        avatar.src = "/default-avatar.png";
+      };
 
       const username = document.createElement("span");
+
       username.className = "customer-name";
-      username.textContent = customer.username || "Player";
+
+      username.textContent =
+        customer.username || "Player";
 
       const amount = document.createElement("span");
+
       amount.className = "customer-amount";
+
       amount.textContent = formatPHP(
         customer.totalSpent ??
         customer.total_spent ??
@@ -428,69 +744,134 @@ async function loadLeaderboard() {
         0
       );
 
-      item.append(position, avatar, username, amount);
+      item.append(
+        position,
+        avatar,
+        username,
+        amount
+      );
+
       container.appendChild(item);
     });
 
   } catch (error) {
-    container.textContent = "Unable to load Top Customers.";
-    console.error("Leaderboard error:", error);
+    container.textContent =
+      "Unable to load Top Customers.";
+
+    console.error(
+      "Leaderboard error:",
+      error
+    );
   }
 }
 
-/* RECENT PAYMENTS */
+/* ==========================================
+   RECENT PAYMENTS
+========================================== */
 
 async function loadRecentPayments() {
-  const container = document.getElementById("recent-payments");
+  const container =
+    document.getElementById("recent-payments");
+
   if (!container) return;
 
-  container.textContent = "Loading Recent Payments...";
+  container.textContent =
+    "Loading Recent Payments...";
 
   try {
-    const data = await apiRequest("/api/recent-payments");
+    const data = await apiRequest(
+      "/api/recent-payments"
+    );
 
-    container.innerHTML = "";
+    container.replaceChildren();
 
-    if (!data.payments || data.payments.length === 0) {
-      container.textContent = "No recent payments yet.";
+    const payments = data.payments || [];
+
+    if (payments.length === 0) {
+      container.textContent =
+        "No recent payments yet.";
+
       return;
     }
 
-    data.payments.forEach((payment) => {
+    payments.forEach(payment => {
       const item = document.createElement("div");
+
       item.className = "recent-payment-item";
 
       const avatar = document.createElement("img");
+
       avatar.className = "customer-avatar";
+
       avatar.alt = "";
-      avatar.src = payment.avatar || "/default-avatar.png";
+
+      avatar.loading = "lazy";
+
+      avatar.src =
+        payment.avatar || "/default-avatar.png";
+
+      avatar.onerror = () => {
+        avatar.onerror = null;
+        avatar.src = "/default-avatar.png";
+      };
 
       const details = document.createElement("div");
-      details.className = "recent-payment-details";
+
+      details.className =
+        "recent-payment-details";
 
       const username = document.createElement("strong");
-      username.textContent = payment.username || "Player";
+
+      username.textContent =
+        payment.username || "Player";
 
       const rank = document.createElement("span");
-      rank.textContent = `${payment.rank || "Rank"} Rank Purchase`;
 
-      details.append(username, rank);
-      item.append(avatar, details);
+      rank.textContent =
+        `${payment.rank || "Rank"} Rank Purchase`;
+
+      details.append(
+        username,
+        rank
+      );
+
+      item.append(
+        avatar,
+        details
+      );
 
       container.appendChild(item);
     });
 
   } catch (error) {
-    container.textContent = "Unable to load Recent Payments.";
-    console.error("Recent payments error:", error);
+    container.textContent =
+      "Unable to load Recent Payments.";
+
+    console.error(
+      "Recent payments error:",
+      error
+    );
   }
 }
 
-/* INITIALIZE */
+/* ==========================================
+   INITIALIZE WEBSITE
+========================================== */
 
-document.addEventListener("DOMContentLoaded", () => {
-  refreshLoginStatus();
-  updateRankDisplay();
-  loadLeaderboard();
-  loadRecentPayments();
-});
+document.addEventListener(
+  "DOMContentLoaded",
+  async () => {
+    await refreshLoginStatus();
+
+    updateRankDisplay();
+
+    await Promise.allSettled([
+      loadLeaderboard(),
+      loadRecentPayments()
+    ]);
+
+    console.log(
+      "AETHERIS SMP website script initialized."
+    );
+  }
+);

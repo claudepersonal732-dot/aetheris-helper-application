@@ -4,95 +4,90 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Helper Application | Aetheris SMP</title>
-  <link rel="stylesheet" href="/style.css">
-  <script src="/script.js" defer></script>
+  <title>Aetheris SMP | Helper Application</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="navbar">
-    <a class="logo" href="/">AETHERIS</a>
-    <a class="back-link" href="/">← Home</a>
-  </header>
+  <main class="container">
+    <header class="header">
+      <h1>AETHERIS SMP</h1>
+      <p>HELPER APPLICATION</p>
+    </header>
 
-  <main class="page-container">
-    <section class="page-heading">
-      <span class="eyebrow">JOIN OUR TEAM</span>
-      <h1>Helper <span>Application</span></h1>
-      <p>Interested in helping the Aetheris community? Submit your application here.</p>
-    </section>
+    <section class="card">
+      <h2>Apply for Helper</h2>
+      <p>Log in with Discord before submitting your application.</p>
 
-    <section class="panel" id="login-panel">
-      <h2>Discord Login Required</h2>
-      <p>Login with your Discord account to access the Helper Application.</p>
-      <a class="button primary" href="/auth/discord?next=/application">
-        Login with Discord
-      </a>
-    </section>
+      <div id="login-status">Checking Discord login...</div>
+      <button type="button" id="discord-login">Login with Discord</button>
+      <button type="button" id="discord-logout" hidden>Logout</button>
 
-    <section class="panel hidden" id="application-panel">
-      <div class="account-bar">
-        <div>
-          <span class="muted">Logged in as</span>
-          <strong id="application-user">Discord User</strong>
-        </div>
-        <button class="button secondary small" id="logout-button" type="button">Logout</button>
-      </div>
+      <form id="application">
+        <label for="ign">Minecraft Username</label>
+        <input
+          id="ign"
+          name="ign"
+          type="text"
+          placeholder="Enter your Minecraft username"
+          minlength="1"
+          maxlength="16"
+          pattern="[A-Za-z0-9._]{1,16}"
+          title="Use only letters, numbers, dots, and underscores."
+          required
+        >
 
-      <h2>Application Form</h2>
-      <p class="muted">Please answer all questions honestly.</p>
+        <label for="edition">Minecraft Edition</label>
+        <select id="edition" name="edition" required>
+          <option value="">Select your edition</option>
+          <option value="Java">Java Edition</option>
+          <option value="Bedrock">Bedrock Edition</option>
+        </select>
 
-      <form id="application-form">
-        <label>Minecraft Username</label>
-        <input name="ign" placeholder="Your Minecraft IGN" required>
+        <label for="age">Age</label>
+        <input id="age" name="age" type="number" min="13" max="99" required>
 
-        <label>Age</label>
-        <input name="age" type="number" min="13" max="100" placeholder="Your age" required>
+        <label for="timezone">Timezone</label>
+        <input id="timezone" name="timezone" type="text" placeholder="Example: GMT+8" required>
 
-        <label>Timezone</label>
-        <input name="timezone" placeholder="Example: GMT+8" required>
+        <label for="country">Country</label>
+        <input id="country" name="country" type="text" placeholder="Your country" required>
 
-        <label>Country</label>
-        <input name="country" placeholder="Your country" required>
+        <label for="q1">1. Why do you want to become a Helper?</label>
+        <textarea id="q1" name="q1" required></textarea>
 
-        <label>1. Why do you want to become a Helper?</label>
-        <textarea name="q1" required></textarea>
+        <label for="q2">2. What makes you qualified for this position?</label>
+        <textarea id="q2" name="q2" required></textarea>
 
-        <label>2. What makes you suitable for this position?</label>
-        <textarea name="q2" required></textarea>
+        <label for="q3">3. Do you have previous staff experience?</label>
+        <textarea id="q3" name="q3" required></textarea>
 
-        <label>3. Do you have previous staff experience?</label>
-        <textarea name="q3" required></textarea>
+        <label for="q4">4. How would you handle a rule-breaker?</label>
+        <textarea id="q4" name="q4" required></textarea>
 
-        <label>4. How would you handle a rule-breaker?</label>
-        <textarea name="q4" required></textarea>
+        <label for="q5">5. How would you handle a player reporting another player?</label>
+        <textarea id="q5" name="q5" required></textarea>
 
-        <label>5. What would you do if two players were arguing?</label>
-        <textarea name="q5" required></textarea>
+        <label for="q6">6. What would you do if two players were arguing?</label>
+        <textarea id="q6" name="q6" required></textarea>
 
-        <label>6. What would you do if a player reported a bug?</label>
-        <textarea name="q6" required></textarea>
+        <label for="q7">7. How active are you on the server?</label>
+        <textarea id="q7" name="q7" required></textarea>
 
-        <label>7. How active can you be on the server?</label>
-        <textarea name="q7" required></textarea>
+        <label for="q8">8. What is your usual availability?</label>
+        <textarea id="q8" name="q8" required></textarea>
 
-        <label>8. What would you do if another staff member broke a rule?</label>
-        <textarea name="q8" required></textarea>
+        <label for="q9">9. How would you help a new player?</label>
+        <textarea id="q9" name="q9" required></textarea>
 
-        <label>9. How would you help a new player?</label>
-        <textarea name="q9" required></textarea>
+        <label for="q10">10. Is there anything else you want us to know?</label>
+        <textarea id="q10" name="q10" required></textarea>
 
-        <label>10. Is there anything else you want us to know?</label>
-        <textarea name="q10" required></textarea>
-
-        <button class="button primary full" type="submit" id="application-submit">
-          Submit Application
-        </button>
-
-        <p class="status-message" id="application-status"></p>
+        <button id="submit" type="submit">Submit Application</button>
+        <p id="status" role="status"></p>
       </form>
     </section>
   </main>
 
-  <footer>AETHERIS SMP © 2026</footer>
+  <script src="script.js"></script>
 </body>
 </html>

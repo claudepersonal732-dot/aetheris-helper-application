@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#100b1c">
-  <title>Aetheris SMP | Helper Application</title>
+  <title>Aetheris SMP | Helper Application & Rank Store</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -40,11 +40,33 @@
     </section>
     <section class="panel" id="discord-login-panel">
       <h2>Discord Verification</h2>
-      <p class="muted">Log in with Discord before completing your application. We use your Discord account ID to identify you and assign a role if approved.</p>
+      <p class="muted">Log in with Discord before completing your application or submitting a rank payment.</p>
       <p id="login-status" class="status" role="status" aria-live="polite">Checking Discord login...</p>
       <a id="discord-login" class="button" href="/auth/discord">LOGIN WITH DISCORD</a>
       <button id="discord-logout" type="button" hidden>LOG OUT</button>
     </section>
+
+    <section class="panel" id="rank-store">
+      <h2>Aetheris Rank Store</h2>
+      <p class="muted">Choose a rank, enter your Minecraft username and GCash reference number. Staff will manually verify your payment before assigning the rank.</p>
+      <form id="payment-form">
+        <label>Rank
+          <select name="rank" required>
+            <option value="">Select a rank</option>
+            <option value="Vortex">Vortex — ₱350</option>
+            <option value="Nimbus">Nimbus — ₱300</option>
+            <option value="Solstice">Solstice — ₱250</option>
+            <option value="Testing">Testing — ₱1 (test only)</option>
+          </select>
+        </label>
+        <label>Minecraft Java Username<input name="ign" maxlength="16" minlength="3" pattern="[A-Za-z0-9_]{3,16}" required placeholder="YourMinecraftIGN"></label>
+        <label>GCash Reference Number<input name="reference" maxlength="100" minlength="5" required autocomplete="off" placeholder="Enter reference number"></label>
+        <button id="payment-submit" type="submit">SUBMIT PAYMENT</button>
+        <p id="payment-status" class="status" role="status" aria-live="polite"></p>
+      </form>
+      <p class="notice">Do not submit until you have completed the payment. Submitting this form does not automatically verify GCash. Never share your GCash MPIN or OTP.</p>
+    </section>
+
     <form id="application" class="panel" hidden>
       <h2>Application Form</h2>
       <p class="muted">Please answer honestly. All fields are required.</p>

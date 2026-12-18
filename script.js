@@ -1,4 +1,8 @@
 
+const form = document.getElementById("application");
+const button = document.getElementById("submit");
+const statusText = document.getElementById("status");
+
 const loginStatus = document.getElementById("login-status");
 const loginButton = document.getElementById("discord-login");
 const logoutButton = document.getElementById("discord-logout");
@@ -11,44 +15,53 @@ const RANK_PRICES = {
 
 const RANK_PERKS = {
   Vortex: [
-    "/craft", "/echest", "/hat", "/nickname",
-    "/grindstone", "/smithingtable", "/tpauto",
-    "/cartographytable", "/anvil", "/fly any world",
-    "/repair", "/stonecutter", "Weekly Vortex Key"
+    "/craft",
+    "/echest",
+    "/hat",
+    "/nickname",
+    "/grindstone",
+    "/smithingtable",
+    "/tpauto",
+    "/cartographytable",
+    "/anvil",
+    "/fly any world",
+    "/repair",
+    "/stonecutter",
+    "Weekly Vortex Key"
   ],
   Nimbus: [
-    "/craft", "/hat", "/nickname", "/anvil",
-    "/repair", "/fly", "/fly any world",
-    "/enderchest", "/grindstone", "/stonecutter",
+    "/craft",
+    "/hat",
+    "/nickname",
+    "/anvil",
+    "/repair",
+    "/fly",
+    "/fly any world",
+    "/enderchest",
+    "/grindstone",
+    "/stonecutter",
     "Weekly Nimbus Key"
   ],
   Solstice: [
-    "/craft", "/hat", "/fly", "/nickname",
-    "/fly any world", "/echest", "/grindstone",
-    "/anvil", "Weekly Solstice Key"
+    "/craft",
+    "/hat",
+    "/fly",
+    "/nickname",
+    "/fly any world",
+    "/echest",
+    "/grindstone",
+    "/anvil",
+    "Weekly Solstice Key"
   ]
 };
 
 let appliedDiscount = null;
 
-const rankSelect = document.getElementById("rank");
-const rankPerks = document.getElementById("rank-perks");
-const discountInput = document.getElementById("discount-code");
-const applyDiscountButton = document.getElementById("apply-discount");
-const discountStatus = document.getElementById("discount-status");
-
-const originalPriceElement = document.getElementById("original-price");
-const discountAmountElement = document.getElementById("discount-amount");
-const finalPriceElement = document.getElementById("final-price");
-
-const paymentForm = document.getElementById("payment-form");
-const paymentStatus = document.getElementById("store-status");
-
 function formatPHP(amount) {
   return new Intl.NumberFormat("en-PH", {
     style: "currency",
     currency: "PHP",
-    minimumFractionDigits: 2
+    maximumFractionDigits: 2
   }).format(Number(amount) || 0);
 }
 
@@ -83,6 +96,7 @@ if (logoutButton) {
       await apiRequest("/auth/logout", {
         method: "POST"
       });
+
       window.location.reload();
     } catch (error) {
       alert(error.message);
@@ -95,177 +109,299 @@ async function refreshLoginStatus() {
     const data = await apiRequest("/auth/status");
 
     if (data.loggedIn) {
-      loginStatus.textContent = `Logged in as ${data.user.username}`;
-      loginButton.hidden = true;
-      logoutButton.hidden = false;
+      if (loginStatus) {
+        loginStatus.textContent =
+          `Logged in as ${data.user.username}`;
+      }
+
+      if (loginButton) loginButton.hidden = true;
+      if (logoutButton) logoutButton.hidden = false;
     } else {
-      loginStatus.textContent = "Not logged in";
-      loginButton.hidden = false;
-      logoutButton.hidden = true;
+      if (loginStatus) {
+        loginStatus.textContent = "Not logged in";
+      }
+
+      if (loginButton) loginButton.hidden = false;
+      if (logoutButton) logoutButton.hidden = true;
     }
   } catch {
-    loginStatus.textContent = "Unable to check login status";
+    if (loginStatus) {
+      loginStatus.textContent = "Unable to check login status";
+    }
   }
 }
+
+/* HELPER APPLICATION */
+
+if (form) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Submitting...";
+    }
+
+    if (statusText) {
+      statusText.textContent = "Submitting your application...";
+    }
+
+    try {
+      const formData = new FormData(form);
+
+      const data = await apiRequest("/api/application", {
+        method: "POST",
+        body: formData
+      });
+
+      if (statusText) {
+        statusText.textContent =
+          data.message || "Application submitted successfully!";
+      }
+
+      form.reset();
+    } catch (error) {
+      if (statusText) {
+        statusText.textContent = error.message;
+      }
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = "Submit Application";
+      }
+    }
+  });
+}
+
+/* STORE ELEMENTS */
+
+const rankSelect = document.getElementById("rank");
+const rankPerks = document.getElementById("rank-perks");
+
+const discountInput = document.getElementById("discount-code");
+const applyDiscountButton = document.getElementById("apply-discount");
+const discountStatus = document.getElementById("discount-status");
+
+const originalPriceElement = document.getElementById("original-price");
+const discountAmountElement = document.getElementById("discount-amount");
+const finalPriceElement = document.getElementById("final-price");
+
+const paymentForm = document.getElementById("payment-form");
+const paymentStatus = document.getElementById("store-status");
 
 /* RANK DISPLAY */
 
+function getSelectedRank() {
+  return rankSelect ? rankSelect.value : "";
+}
+
 function updatePriceDisplay(original, discountPercent = 0) {
-  const discount = original * discountPercent / 100;
+  const discount = original * (discountPercent / 100);
   const finalPrice = original - discount;
 
-  originalPriceElement.textContent = formatPHP(original);
-  discountAmountElement.textContent = `-${formatPHP(discount)}`;
-  finalPriceElement.textContent = formatPHP(finalPrice);
+  if (originalPriceElement) {
+    originalPriceElement.textContent = formatPHP(original);
+  }
+
+  if (discountAmountElement) {
+    discountAmountElement.textContent = `-${formatPHP(discount)}`;
+  }
+
+  if (finalPriceElement) {
+    finalPriceElement.textContent = formatPHP(finalPrice);
+  }
 }
 
 function updateRankDisplay() {
-  const rank = rankSelect.value;
+  const rank = getSelectedRank();
   const price = RANK_PRICES[rank] || 0;
 
   appliedDiscount = null;
-  discountInput.value = "";
-  discountStatus.textContent = "";
 
-  rankPerks.innerHTML = "";
-
-  if (RANK_PERKS[rank]) {
-    const heading = document.createElement("h3");
-    heading.textContent = `${rank} Perks`;
-
-    const list = document.createElement("ul");
-
-    RANK_PERKS[rank].forEach(perk => {
-      const item = document.createElement("li");
-      item.textContent = perk;
-      list.appendChild(item);
-    });
-
-    rankPerks.append(heading, list);
-  } else {
-    rankPerks.textContent = "Select a rank to view its perks.";
+  if (discountStatus) {
+    discountStatus.textContent = "";
   }
 
-  updatePriceDisplay(price);
+  if (discountInput) {
+    discountInput.value = "";
+  }
+
+  if (rankPerks) {
+    rankPerks.innerHTML = "";
+
+    if (RANK_PERKS[rank]) {
+      const heading = document.createElement("h3");
+      heading.textContent = `${rank} Perks`;
+
+      const list = document.createElement("ul");
+
+      RANK_PERKS[rank].forEach((perk) => {
+        const item = document.createElement("li");
+        item.textContent = perk;
+        list.appendChild(item);
+      });
+
+      rankPerks.append(heading, list);
+    } else {
+      rankPerks.textContent = "Select a rank to view its perks.";
+    }
+  }
+
+  updatePriceDisplay(price, 0);
 }
 
-rankSelect.addEventListener("change", updateRankDisplay);
+if (rankSelect) {
+  rankSelect.addEventListener("change", updateRankDisplay);
+}
 
 /* DISCOUNT CODE */
 
-applyDiscountButton.addEventListener("click", async () => {
-  const code = discountInput.value.trim();
-  const rank = rankSelect.value;
+if (applyDiscountButton) {
+  applyDiscountButton.addEventListener("click", async () => {
+    const code = discountInput?.value.trim();
+    const rank = getSelectedRank();
 
-  if (!rank || !RANK_PRICES[rank]) {
-    discountStatus.textContent = "Please select a rank first.";
-    return;
-  }
+    if (!rank || !RANK_PRICES[rank]) {
+      if (discountStatus) {
+        discountStatus.textContent = "Please select a rank first.";
+      }
+      return;
+    }
 
-  if (!code) {
-    discountStatus.textContent = "Enter a discount code.";
-    return;
-  }
+    if (!code) {
+      if (discountStatus) {
+        discountStatus.textContent = "Enter a discount code.";
+      }
+      return;
+    }
 
-  applyDiscountButton.disabled = true;
-  applyDiscountButton.textContent = "Checking...";
+    applyDiscountButton.disabled = true;
+    applyDiscountButton.textContent = "Checking...";
 
-  try {
-    const data = await apiRequest("/api/discount/validate", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({ code, rank })
-    });
+    try {
+      const data = await apiRequest("/api/discount/validate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ code, rank })
+      });
 
-    appliedDiscount = {
-      code: data.code,
-      discountPercent: Number(data.discountPercent)
-    };
+      appliedDiscount = {
+        code: data.code,
+        discountPercent: Number(data.discountPercent)
+      };
 
-    updatePriceDisplay(
-      Number(data.originalAmount),
-      appliedDiscount.discountPercent
-    );
+      updatePriceDisplay(
+        Number(data.originalAmount),
+        Number(data.discountPercent)
+      );
 
-    discountStatus.textContent =
-      `${data.discountPercent}% discount applied successfully!`;
+      if (discountStatus) {
+        discountStatus.textContent =
+          `${data.discountPercent}% discount applied successfully!`;
+      }
+    } catch (error) {
+      appliedDiscount = null;
+      updatePriceDisplay(RANK_PRICES[rank], 0);
 
-  } catch (error) {
-    appliedDiscount = null;
-    updatePriceDisplay(RANK_PRICES[rank]);
-    discountStatus.textContent = error.message;
-
-  } finally {
-    applyDiscountButton.disabled = false;
-    applyDiscountButton.textContent = "Apply";
-  }
-});
+      if (discountStatus) {
+        discountStatus.textContent = error.message;
+      }
+    } finally {
+      applyDiscountButton.disabled = false;
+      applyDiscountButton.textContent = "Apply";
+    }
+  });
+}
 
 /* PAYMENT SUBMISSION */
 
-paymentForm.addEventListener("submit", async event => {
-  event.preventDefault();
+if (paymentForm) {
+  paymentForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
 
-  const rank = rankSelect.value;
+    const rank = getSelectedRank();
 
-  if (!rank || !RANK_PRICES[rank]) {
-    paymentStatus.textContent = "Please select a rank.";
-    return;
-  }
-
-  const submitButton = document.getElementById("store-submit");
-
-  submitButton.disabled = true;
-  submitButton.textContent = "Submitting...";
-  paymentStatus.textContent = "Submitting payment...";
-
-  try {
-    const formData = new FormData(paymentForm);
-
-    if (appliedDiscount?.code) {
-      formData.set("discount_code", appliedDiscount.code);
-    } else {
-      formData.delete("discount_code");
+    if (!rank || !RANK_PRICES[rank]) {
+      if (paymentStatus) {
+        paymentStatus.textContent = "Please select a rank.";
+      }
+      return;
     }
 
-    const data = await apiRequest("/api/payments", {
-      method: "POST",
-      body: formData
-    });
+    const submitButton = document.getElementById("store-submit");
 
-    paymentStatus.textContent =
-      data.message || "Payment submitted successfully!";
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Submitting...";
+    }
 
-    paymentForm.reset();
-    appliedDiscount = null;
-    updateRankDisplay();
+    if (paymentStatus) {
+      paymentStatus.textContent = "Submitting payment...";
+    }
 
-  } catch (error) {
-    paymentStatus.textContent = error.message;
+    try {
+      const formData = new FormData(paymentForm);
 
-  } finally {
-    submitButton.disabled = false;
-    submitButton.textContent = "Submit Payment";
-  }
-});
+      formData.set("rank", rank);
+
+      if (appliedDiscount?.code) {
+        formData.set("discount_code", appliedDiscount.code);
+      } else {
+        formData.delete("discount_code");
+      }
+
+      const data = await apiRequest("/api/payments", {
+        method: "POST",
+        body: formData
+      });
+
+      if (paymentStatus) {
+        paymentStatus.textContent =
+          data.message ||
+          "Payment submitted! Please wait for staff verification.";
+      }
+
+      paymentForm.reset();
+      appliedDiscount = null;
+      updateRankDisplay();
+
+      loadLeaderboard();
+      loadRecentPayments();
+
+    } catch (error) {
+      if (paymentStatus) {
+        paymentStatus.textContent = error.message;
+      }
+    } finally {
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = "Submit Payment";
+      }
+    }
+  });
+}
 
 /* TOP CUSTOMERS */
 
 async function loadLeaderboard() {
   const container = document.getElementById("leaderboard");
+  if (!container) return;
+
+  container.textContent = "Loading Top Customers...";
 
   try {
     const data = await apiRequest("/api/leaderboard");
+
     container.innerHTML = "";
 
-    if (!data.customers?.length) {
+    if (!data.customers || data.customers.length === 0) {
       container.textContent = "No customers yet.";
       return;
     }
 
-    data.customers.forEach(customer => {
+    data.customers.forEach((customer) => {
       const item = document.createElement("div");
       item.className = "leaderboard-item";
 
@@ -306,17 +442,21 @@ async function loadLeaderboard() {
 
 async function loadRecentPayments() {
   const container = document.getElementById("recent-payments");
+  if (!container) return;
+
+  container.textContent = "Loading Recent Payments...";
 
   try {
     const data = await apiRequest("/api/recent-payments");
+
     container.innerHTML = "";
 
-    if (!data.payments?.length) {
+    if (!data.payments || data.payments.length === 0) {
       container.textContent = "No recent payments yet.";
       return;
     }
 
-    data.payments.forEach(payment => {
+    data.payments.forEach((payment) => {
       const item = document.createElement("div");
       item.className = "recent-payment-item";
 

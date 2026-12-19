@@ -1,4 +1,3 @@
-```css
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
 :root {
@@ -35,8 +34,7 @@ a {
 
 button,
 input,
-select,
-textarea {
+select {
   font-family: inherit;
 }
 
@@ -110,11 +108,6 @@ select {
   color: var(--text);
   font: inherit;
   font-size: 14px;
-}
-
-textarea {
-  min-height: 100px;
-  resize: vertical;
 }
 
 input:focus,
@@ -207,61 +200,6 @@ button:disabled {
   color: var(--text);
   font-size: 13px;
   line-height: 1.5;
-}
-
-/* Helper application perks */
-
-.helper-perks {
-  margin: 22px 0;
-  padding: 20px;
-  background: #100c1a;
-  border: 1px solid var(--border);
-  border-radius: 13px;
-}
-
-.helper-perks h3 {
-  margin-top: 0;
-  color: var(--purple-light);
-  font-size: 16px;
-  letter-spacing: 1px;
-}
-
-.helper-perks > p {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.perks-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 16px;
-}
-
-.perks-list span {
-  display: block;
-  padding: 12px;
-  background: #1c1630;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  color: var(--purple-light);
-  font-size: 13px;
-  font-weight: 700;
-  text-align: center;
-  transition: 0.2s ease;
-}
-
-.perks-list span:hover {
-  border-color: var(--purple);
-  background: #29203e;
-  transform: translateY(-2px);
-}
-
-.helper-perks .perks-note {
-  margin-bottom: 0;
-  font-size: 11px;
-  opacity: 0.8;
 }
 
 /* Discount code */
@@ -483,10 +421,6 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
-  .perks-list {
-    grid-template-columns: 1fr;
-  }
-
   .discount-input {
     flex-direction: column;
   }
@@ -503,4 +437,6 @@ button:disabled {
     gap: 8px;
   }
 }
-```
+
+
+ito yung style ko
